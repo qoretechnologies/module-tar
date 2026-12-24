@@ -4,7 +4,10 @@
 
     @tableofcontents
 
-    @anchor tar_1_1
+    @section tar_1_1 tar Module Version 1.1
+    - @ref Qore::Tar::TarOutputStream buffers an entry until explicit close() and discards it on destruction
+      (<a href="https://github.com/qoretechnologies/qore/issues/9778">qore issue 9778</a>)
+
     @section tar_1_0 tar Module Version 1.0
     - initial release
     - @ref Qore::Tar::TarFile::extract() "TarFile::extract()" and the \c file/extract action extract an entry to a

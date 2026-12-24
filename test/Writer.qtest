@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - native tar output and stream lifetimes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+%requires QUnit
+%requires FsUtil
+%requires tar
+%exec-class WriterTest
+
+class WriterTest inherits QUnit::Test {
+    constructor() : Test("tarWriter", "1.0") {
+        addTestCase("discard unfinished output", \discard());
+        addTestCase("explicit completion", \complete());
+        addTestCase("parent closed before entry", \closedParent());
+        set_return_value(main());
+    }
+
+    private abandon(TarFile archive, string name, bool fail) {
+        auto out = archive.getOutputStream(name);
+        out.write(binary("part"));
+        if (fail) {
+            throw "STOP", "stop";
+        }
+    }
+
+    discard() {
+        TmpDir dir("entry-");
+        string path = dir.path + "/test.tar";
+        TarFile archive(path, "w");
+        abandon(archive, "dropped", False);
+        try {
+            abandon(archive, "exception", True);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("STOP", ex.err);
+        }
+        {
+            auto out = archive.getOutputStream("kept");
+            out.write(binary("o"));
+            out.write(binary("k"));
+            out.close();
+        }
+        archive.close();
+        TarFile reader(path, "r");
+        assertEq("ok", reader.readText("kept"));
+        assertFalse(reader.hasEntry("dropped"));
+        assertFalse(reader.hasEntry("exception"));
+        reader.close();
+    }
+
+    closedParent() {
+        TmpDir dir("entry-");
+        TarFile archive(dir.path + "/test.tar", "w");
+        auto out = archive.getOutputStream("late");
+        out.write(binary("part"));
+        archive.close();
+        assertThrows("TAR-ERROR", sub () { out.close(); });
+    }
+
+    complete() {
+        TmpDir dir("entry-");
+        string path = dir.path + "/test.tar";
+        TarFile archive(path, "w");
+        {
+            auto out = archive.getOutputStream("empty");
+            out.close();
+            out.close();
+        }
+        archive.close();
+        TarFile reader(path, "r");
+        assertTrue(reader.hasEntry("empty"));
+        assertEq("", reader.readText("empty"));
+        reader.close();
+    }
+}

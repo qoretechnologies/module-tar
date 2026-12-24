@@ -25,20 +25,20 @@
 */
 
 #include "TarOutputStream.h"
+#include "QoreTarFile.h"
+#include <exception>
 #include <cstring>
 #include <ctime>
 
-TarOutputStream::TarOutputStream(struct archive* a, const char* entry_name, int mode, ExceptionSink* xsink)
-    : archive(a), entry_name(entry_name), mode(mode), closed(false), header_written(false) {
-    TarUtf8LocaleHelper utf8_locale;
+TarOutputStream::TarOutputStream(QoreTarFile* parent, const char* entry_name, int mode)
+    : parent(parent), entry_name(entry_name), mode(mode), closed(false) {
+    parent->ref();
 }
 
 TarOutputStream::~TarOutputStream() {
-    TarUtf8LocaleHelper utf8_locale;
-    if (!closed) {
-        ExceptionSink xsink;
-        close(&xsink);
-    }
+    // Only explicit close() publishes an entry. Unwinding discards the buffer.
+    ExceptionSink xsink;
+    parent->deref(&xsink);
 }
 
 void TarOutputStream::write(const void* ptr, int64 count, ExceptionSink* xsink) {
@@ -54,7 +54,18 @@ void TarOutputStream::write(const void* ptr, int64 count, ExceptionSink* xsink) 
 
     // Buffer the data - we need to know total size before writing header
     size_t old_size = buffer.size();
-    buffer.resize(old_size + count);
+    if (static_cast<uint64_t>(count) > buffer.max_size() - old_size) {
+        closed = true;
+        xsink->raiseException("TAR-ERROR", "entry too large to buffer");
+        return;
+    }
+    try {
+        buffer.resize(old_size + count);
+    } catch (const std::exception& e) {
+        closed = true;
+        xsink->raiseException("TAR-ERROR", "cannot buffer entry: %s", e.what());
+        return;
+    }
     memcpy(buffer.data() + old_size, ptr, count);
 }
 
@@ -65,6 +76,13 @@ void TarOutputStream::close(ExceptionSink* xsink) {
     }
 
     closed = true;
+
+    // The archive may have been closed while this entry was buffered.
+    struct archive* archive = parent->getWriteArchive();
+    if (!archive) {
+        xsink->raiseException("TAR-ERROR", "archive is closed");
+        return;
+    }
 
     // Now write the entry with full data
     struct archive_entry* entry = archive_entry_new();

@@ -31,10 +31,12 @@
 #include <vector>
 #include <string>
 
+class QoreTarFile;
+
 //! TarOutputStream - OutputStream implementation for writing tar entries
 class TarOutputStream : public OutputStream {
 public:
-    DLLLOCAL TarOutputStream(struct archive* a, const char* entry_name, int mode, ExceptionSink* xsink);
+    DLLLOCAL TarOutputStream(QoreTarFile* parent, const char* entry_name, int mode);
     DLLLOCAL virtual ~TarOutputStream();
 
     DLLLOCAL virtual const char* getName() override { return "TarOutputStream"; }
@@ -43,12 +45,11 @@ public:
     DLLLOCAL virtual void write(const void* ptr, int64 count, ExceptionSink* xsink) override;
 
 private:
-    struct archive* archive;
+    QoreTarFile* parent;
     std::string entry_name;
     int mode;
     std::vector<char> buffer;  // Buffer data until close
     bool closed;
-    bool header_written;
 };
 
 #endif // _QORE_TAR_TAROUTPUTSTREAM_H
