@@ -31,6 +31,7 @@
 /**
     This class implements the OutputStream interface for writing data to a TAR entry.
 
+    @note Destroying the stream without close() discards the entry, even during exception unwinding.
     @note Data is buffered until close() is called, at which point the entry is
     written to the archive with the correct size.
 

@@ -1698,11 +1698,7 @@ QoreObject* QoreTarFile::openOutputStream(const char* name, const QoreHashNode* 
         }
     }
 
-    TarOutputStream* os = new TarOutputStream(write_archive, name, mode_val, xsink);
-    if (*xsink) {
-        delete os;
-        return nullptr;
-    }
+    TarOutputStream* os = new TarOutputStream(this, name, mode_val);
     return new QoreObject(QC_TAROUTPUTSTREAM, getProgram(), os);
 }
 

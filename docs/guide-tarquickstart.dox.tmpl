@@ -141,7 +141,7 @@ readTar.close();
     @section tarstreaming Streaming API
 
     @code{.py}
-# Streaming write for large files
+# Write in chunks. The entry stays in memory until os.close().
 TarFile tar("large.tar", "w");
 TarOutputStream os = tar.getOutputStream("bigfile.bin");
 # Write data in chunks

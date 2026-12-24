@@ -8,7 +8,7 @@ This module provides TAR archive functionality for the Qore programming language
 - Support for multiple compression methods: gzip, bzip2, xz, zstd, lz4
 - Support for multiple TAR formats: ustar, pax, GNU, V7
 - In-memory archive operations
-- Streaming API for large files
+- Streaming reads and buffered entry writes (call `close()` to save the entry)
 - Stream-based I/O (read/write from Qore streams)
 - File metadata preservation (permissions, ownership, timestamps)
 - Support for special file types (symlinks, hardlinks, sparse files)
