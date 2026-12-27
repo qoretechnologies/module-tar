@@ -33,6 +33,9 @@ cmake .. -DCMAKE_BUILD_TYPE=debug -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
 make -j${MAKE_JOBS}
 make install
 
+# Verify Doxygen input validation (qore#9304)
+python3 -I "${MODULE_SRC_DIR}/test/test_check_dox_inputs.py" -v
+
 # Verify that source-owned provider presentation catalogs match this checkout.
 ${MODULE_SRC_DIR}/test/docker_test/check-i18n.sh
 
