@@ -32,6 +32,7 @@
 %requires Util
 %requires FsUtil
 %requires DataProvider
+%requires FileLocationHandler
 %requires tar
 %requires TarDataProvider
 
@@ -84,6 +85,9 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
     }
 
     private {
+        #! schemes that the test registers with the handler of http locations
+        const OtherSchemes = ("x-caller-file-access", "x.caller+file");
+
         #! the directory of the test
         string dir;
         #! an archive with one entry
@@ -107,6 +111,7 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
     }
 
     constructor() : QUnit::Test("CallerFileAccess", "1.0", \ARGV) {
+        map FileLocationHandler::registerHandler($1, FileLocationHandler::getHandler("http")), OtherSchemes;
         dir = make_tmp_dir("tar-caller-file-access-");
         input = dir + "/input.txt";
         out = dir + "/out.tar";
@@ -295,6 +300,23 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
             {"archive_location": url}), "nofs lent conn location with options " + mode);
         assertNeq("ok", getProgram("nofs", mode).callFunction("request", "archive/list", {"archive_location": url}),
             "nofs conn location with options " + mode);
+        # also with an option that has a functional domain which the code is not restricted from
+        foreach string conn_scheme in ("conn", "connection") {
+            foreach hash<auto> i in ({"nofs": "proxy=http://127.0.0.1:1"}, {"nonet": "ssl_cert_path=/etc/hostname"}) {
+                string kind = i.firstKey();
+                url = sprintf("%s://no-such-connection/x{%s,timeout=1000}", conn_scheme, i.firstValue());
+                assertEq("PERMISSION-DENIED", getProgram(kind, mode).callFunction("lent_request",
+                    getLeaf("archive/list"), {"archive_location": url}), sprintf("%s lent %s %s", kind, url, mode));
+            }
+        }
+        # the handler of a scheme with any character that FileLocationHandler accepts decides
+        foreach string other_scheme in (OtherSchemes) {
+            url = other_scheme + "://127.0.0.1:1/x";
+            assertEq("PERMISSION-DENIED", getProgram("nonet", mode).callFunction("lent_request",
+                getLeaf("archive/list"), {"archive_location": url}), sprintf("nonet lent %s %s", url, mode));
+            assertNeq("PERMISSION-DENIED", getProgram("nofs", mode).callFunction("lent_request",
+                getLeaf("archive/list"), {"archive_location": url}), sprintf("nofs lent %s %s", url, mode));
+        }
         # without options, the connection decides
         assertNeq("PERMISSION-DENIED", getProgram("nofs", mode).callFunction("lent_request", getLeaf("archive/list"),
             {"archive_location": "conn://no-such-connection/x"}), "nofs lent conn location " + mode);
@@ -304,6 +326,9 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
         # options that cannot be parsed
         assertEq("LOCATION-ERROR", getProgram("nofs", mode).callFunction("lent_request", getLeaf("archive/list"),
             {"archive_location": "file:///x{(1,2)}"}), "nofs lent location with invalid options " + mode);
+        # an option with a value that is not a literal
+        assertEq("PARSE-ERROR", getProgram("nofs", mode).callFunction("lent_request", getLeaf("archive/list"),
+            {"archive_location": "file:///x{encoding=(%EVAL=1+2)}"}), "nofs lent location without a literal value " + mode);
     }
 
     #! requests without paths work for restricted callers and with lent providers
