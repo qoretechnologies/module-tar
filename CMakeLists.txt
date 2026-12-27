@@ -105,7 +105,6 @@ if(OPENSSL_FOUND)
 endif()
 
 set(MODULE_DOX_INPUT ${CMAKE_CURRENT_BINARY_DIR}/mainpage.dox ${QPP_DOX})
-string(REPLACE ";" " " MODULE_DOX_INPUT "${MODULE_DOX_INPUT}")
 
 if (DEFINED ENV{DOXYGEN_EXECUTABLE})
     set(DOXYGEN_EXECUTABLE $ENV{DOXYGEN_EXECUTABLE})
@@ -170,10 +169,21 @@ install(PROGRAMS bin/qtar DESTINATION ${CMAKE_INSTALL_BINDIR})
 if (DOXYGEN_FOUND)
     qore_wrap_dox(QORE_DOX_SRC ${QORE_DOX_TMPL_SRC})
     add_custom_target(QORE_MOD_DOX_FILES DEPENDS ${QORE_DOX_SRC})
-    add_dependencies(docs-module QORE_MOD_DOX_FILES)
+    add_custom_target(TAR_CHECK_DOX_INPUTS
+        COMMAND ${CMAKE_COMMAND}
+            "-DDOX_INPUTS=${MODULE_DOX_INPUT}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/CheckDoxInputs.cmake"
+        COMMENT "Verifying Doxygen input files"
+        VERBATIM
+    )
+    add_dependencies(TAR_CHECK_DOX_INPUTS ${module_name} QORE_MOD_DOX_FILES)
+    add_dependencies(docs-module QORE_MOD_DOX_FILES TAR_CHECK_DOX_INPUTS)
 endif()
 
 # Resolve links between the native API and all companion user modules.
 if (DOXYGEN_FOUND)
     qore_binary_module_two_phase_docs(${module_name} "TarDataProvider")
+    if (TARGET docs-module-final)
+        add_dependencies(docs-module-final TAR_CHECK_DOX_INPUTS)
+    endif()
 endif()
