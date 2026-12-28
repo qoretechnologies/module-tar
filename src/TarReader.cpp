@@ -90,8 +90,8 @@ TarReader::~TarReader() {
     }
 }
 
-la_ssize_t TarReader::readInputCallback(struct archive* a, void* self, const void** ptr) {
-    return static_cast<TarReader*>(self)->readInput(a, ptr);
+la_ssize_t TarReader::readInputCallback(struct archive*, void* self, const void** ptr) {
+    return static_cast<TarReader*>(self)->readInput(ptr);
 }
 
 la_ssize_t TarReader::readBytesCallback(struct archive*, void* self, const void** ptr) {
@@ -102,22 +102,21 @@ la_int64_t TarReader::skipBytesCallback(struct archive*, void* self, la_int64_t 
     return static_cast<TarReader*>(self)->skipBytes(size);
 }
 
-int TarReader::checkSilent(struct archive* for_archive) const {
+int TarReader::checkSilent() const {
     if (!unpacker || input_pos - unpacked_pos <= MaxSilentSize) {
         return 0;
     }
-    // older versions of libarchive do not know "%lld"
-    archive_set_error(for_archive, EINVAL, "the compression has more than %jd bytes without content",
-        static_cast<intmax_t>(MaxSilentSize));
+    // not archive_set_error(): the decompression of libarchive can set another error after it
+    sink->raiseException("TAR-ERROR", "the compression has more than " QLLD " bytes without content", +MaxSilentSize);
     return -1;
 }
 
-la_ssize_t TarReader::readInput(struct archive* for_archive, const void** ptr) {
+la_ssize_t TarReader::readInput(const void** ptr) {
     if (data) {
         size_t size = std::min<size_t>(data->size() - input_pos, BlockSize);
         *ptr = data->data() + input_pos;
         input_pos += size;
-        if (checkSilent(for_archive)) {
+        if (checkSilent()) {
             return ARCHIVE_FATAL;
         }
         return counter.checkCancel(size, sink) ? ARCHIVE_FATAL : size;
@@ -129,14 +128,14 @@ la_ssize_t TarReader::readInput(struct archive* for_archive, const void** ptr) {
             rc = ::read(fd, buffer.get(), BlockSize);
         } while (rc < 0 && errno == EINTR);
         if (rc < 0) {
-            archive_set_error(for_archive, errno, "the archive cannot be read: %s", strerror(errno));
+            sink->raiseErrnoException(read_error, errno, "the archive cannot be read");
             return ARCHIVE_FATAL;
         }
         buffered = rc;
         input_pos += rc;
     }
     peeked = false;
-    if (checkSilent(for_archive)) {
+    if (checkSilent()) {
         return ARCHIVE_FATAL;
     }
     if (input_size == INT64_MAX) {
@@ -193,7 +192,7 @@ la_ssize_t TarReader::readBytes(const void** ptr) {
         block += rc;
         block_size -= rc;
     } else {
-        rc = readInput(archive, ptr);
+        rc = readInput(ptr);
         if (rc < 0) {
             return rc;
         }

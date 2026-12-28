@@ -214,16 +214,14 @@ private:
     DLLLOCAL int openUnpacker(int filter, const unsigned char* start, size_t size, ExceptionSink* xsink);
 
     //! Returns the next block of the archive as it is stored
-    /** @param for_archive the object that gets an error
-
-        @return the size, 0 at the end, or ARCHIVE_FATAL for an error or an exception
+    /** @return the size, 0 at the end, or ARCHIVE_FATAL if an exception was raised
     */
-    DLLLOCAL la_ssize_t readInput(struct archive* for_archive, const void** ptr);
+    DLLLOCAL la_ssize_t readInput(const void** ptr);
 
-    //! Sets an error if the compression has too much data without content
-    /** @return 0 for OK, -1 for the error
+    //! Raises an exception if the compression has too much data without content
+    /** @return 0 for OK, -1 for an exception
     */
-    DLLLOCAL int checkSilent(struct archive* for_archive) const;
+    DLLLOCAL int checkSilent() const;
 
     //! Returns the next block of the unpacked archive; what was returned before is counted
     /** @return the size, 0 at the end, or ARCHIVE_FATAL for an error or an exception
