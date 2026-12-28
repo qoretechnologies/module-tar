@@ -53,6 +53,7 @@ public class TarTest inherits QUnit::Test {
         addTestCase("XZ compression tests", \xzCompressionTest());
         addTestCase("Zstd compression tests", \zstdCompressionTest());
         addTestCase("LZ4 compression tests", \lz4CompressionTest());
+        addTestCase("errors at the end of an archive", \endErrorTest());
         addTestCase("compressed archives in memory and in streams", \compressedDataTest());
         addTestCase("Tar format tests", \tarFormatTest());
         addTestCase("Extraction tests", \extractionTest());
@@ -494,6 +495,22 @@ public class TarTest inherits QUnit::Test {
             string content = readTar.readText("content.txt");
             assertEq(testContent, content, "lz4 content matches after decompression");
             readTar.close();
+        }
+    }
+
+    #! an archive that could not be written to its end is an error
+    endErrorTest() {
+        if (!is_writable("/dev/full")) {
+            testSkip("no device that is always full");
+        }
+        foreach int method in ((TAR_CM_NONE, TAR_CM_GZIP)) {
+            TarFile tar("/dev/full", "w", <TarCreateOptions>{"compression_method": method});
+            # not written before the end
+            tar.add("a", binary("a"));
+            assertThrows("TAR-ERROR", "end of the archive", \tar.close());
+            # it is closed then
+            assertThrows("TAR-ERROR", "is closed", sub () { tar.add("b", binary("b")); });
+            tar.close();
         }
     }
 
