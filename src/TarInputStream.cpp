@@ -26,10 +26,11 @@
 
 #include "TarInputStream.h"
 
-TarInputStream::TarInputStream(struct archive* a, struct archive_entry* entry, ExceptionSink* xsink)
-    : archive(a), entry(entry), bytes_read(0), closed(false), peek_byte(-1), has_peek(false) {
-    TarUtf8LocaleHelper utf8_locale;
-    entry_size = archive_entry_size(entry);
+#include <algorithm>
+
+TarInputStream::TarInputStream(std::unique_ptr<TarReader> r)
+    : reader(std::move(r)), entry_size(archive_entry_size(reader->getEntry())), bytes_read(0), closed(false),
+      peek_byte(-1), has_peek(false) {
 }
 
 TarInputStream::~TarInputStream() {
@@ -37,10 +38,37 @@ TarInputStream::~TarInputStream() {
     closed = true;
 }
 
-int64 TarInputStream::read(void* ptr, int64 limit, ExceptionSink* xsink) {
-    TarUtf8LocaleHelper utf8_locale;
+int TarInputStream::checkOpen(ExceptionSink* xsink) const {
     if (closed) {
         xsink->raiseException("STREAM-CLOSED-ERROR", "stream is closed");
+        return -1;
+    }
+    if (failed) {
+        xsink->raiseException("TAR-READ-ERROR", "the stream cannot be read after an error");
+        return -1;
+    }
+    return 0;
+}
+
+BinaryNode* TarInputStream::readData(int64 limit, ExceptionSink* xsink) {
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode);
+    std::unique_ptr<char[]> buf(new char[TarReader::BlockSize]);
+    while ((int64)rv->size() < limit) {
+        int64 rc = read(buf.get(), std::min<int64>(limit - rv->size(), +TarReader::BlockSize), xsink);
+        if (rc < 0) {
+            return nullptr;
+        }
+        if (!rc) {
+            break;
+        }
+        rv->append(buf.get(), rc);
+    }
+    return rv->size() ? rv.release() : nullptr;
+}
+
+int64 TarInputStream::read(void* ptr, int64 limit, ExceptionSink* xsink) {
+    TarUtf8LocaleHelper utf8_locale;
+    if (checkOpen(xsink)) {
         return -1;
     }
 
@@ -61,10 +89,9 @@ int64 TarInputStream::read(void* ptr, int64 limit, ExceptionSink* xsink) {
     }
 
     if (limit > 0) {
-        la_ssize_t r = archive_read_data(archive, buf, limit);
+        int64 r = reader->read(buf, limit, xsink);
         if (r < 0) {
-            xsink->raiseException("TAR-READ-ERROR", "failed to read data: %s",
-                                  get_archive_error(archive));
+            failed = true;
             return -1;
         }
         total_read += r;
@@ -76,8 +103,7 @@ int64 TarInputStream::read(void* ptr, int64 limit, ExceptionSink* xsink) {
 
 int64 TarInputStream::peek(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
-    if (closed) {
-        xsink->raiseException("STREAM-CLOSED-ERROR", "stream is closed");
+    if (checkOpen(xsink)) {
         return -1;
     }
 
@@ -90,10 +116,9 @@ int64 TarInputStream::peek(ExceptionSink* xsink) {
     }
 
     unsigned char buf;
-    la_ssize_t r = archive_read_data(archive, &buf, 1);
+    int64 r = reader->read(&buf, 1, xsink);
     if (r < 0) {
-        xsink->raiseException("TAR-READ-ERROR", "failed to peek data: %s",
-                              get_archive_error(archive));
+        failed = true;
         return -1;
     }
     if (r == 0) {
@@ -107,10 +132,7 @@ int64 TarInputStream::peek(ExceptionSink* xsink) {
 
 QoreHashNode* TarInputStream::getEntryInfo(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
-    if (!entry) {
-        return nullptr;
-    }
-
+    struct archive_entry* entry = reader->getEntry();
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclTarEntryInfo, xsink), xsink);
 
     info->setKeyValue("name", new QoreStringNode(tar_entry_pathname(entry), QCS_UTF8), xsink);

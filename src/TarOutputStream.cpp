@@ -28,10 +28,9 @@
 #include "QoreTarFile.h"
 #include <exception>
 #include <cstring>
-#include <ctime>
 
-TarOutputStream::TarOutputStream(QoreTarFile* parent, const char* entry_name, int mode)
-    : parent(parent), entry_name(entry_name), mode(mode), closed(false) {
+TarOutputStream::TarOutputStream(QoreTarFile* parent, struct archive_entry* entry)
+    : parent(parent), entry(entry), closed(false) {
     parent->ref();
 }
 
@@ -59,6 +58,10 @@ void TarOutputStream::write(const void* ptr, int64 count, ExceptionSink* xsink) 
         xsink->raiseException("TAR-ERROR", "entry too large to buffer");
         return;
     }
+    if (parent->checkMemory(old_size + count, xsink)) {
+        closed = true;
+        return;
+    }
     try {
         buffer.resize(old_size + count);
     } catch (const std::exception& e) {
@@ -77,42 +80,7 @@ void TarOutputStream::close(ExceptionSink* xsink) {
 
     closed = true;
 
-    // The archive may have been closed while this entry was buffered.
-    struct archive* archive = parent->getWriteArchive();
-    if (!archive) {
-        xsink->raiseException("TAR-ERROR", "archive is closed");
-        return;
-    }
-
-    // Now write the entry with full data
-    struct archive_entry* entry = archive_entry_new();
-    if (!entry) {
-        xsink->raiseException("TAR-ERROR", "failed to create archive entry");
-        return;
-    }
-
-    archive_entry_set_pathname(entry, entry_name.c_str());
-    archive_entry_set_size(entry, buffer.size());
-    archive_entry_set_filetype(entry, AE_IFREG);
-    archive_entry_set_perm(entry, mode);
-    archive_entry_set_mtime(entry, time(nullptr), 0);
-
-    int r = archive_write_header(archive, entry);
-    if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write entry header: %s",
-                              get_archive_error(archive));
-        archive_entry_free(entry);
-        return;
-    }
-
-    if (!buffer.empty()) {
-        la_ssize_t written = archive_write_data(archive, buffer.data(), buffer.size());
-        if (written < 0 || (size_t)written != buffer.size()) {
-            xsink->raiseException("TAR-ERROR", "failed to write entry data: %s",
-                                  get_archive_error(archive));
-        }
-    }
-
-    archive_entry_free(entry);
-    buffer.clear();
+    // Now write the entry with full data; the archive may have been closed while this entry was buffered
+    parent->addContent(entry.get(), buffer.data(), buffer.size(), xsink);
+    std::vector<char>().swap(buffer);
 }

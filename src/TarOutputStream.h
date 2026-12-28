@@ -29,14 +29,14 @@
 
 #include "tar-module.h"
 #include <vector>
-#include <string>
 
 class QoreTarFile;
 
 //! TarOutputStream - OutputStream implementation for writing tar entries
 class TarOutputStream : public OutputStream {
 public:
-    DLLLOCAL TarOutputStream(QoreTarFile* parent, const char* entry_name, int mode);
+    //! @param entry the information about the entry; it belongs to the stream
+    DLLLOCAL TarOutputStream(QoreTarFile* parent, struct archive_entry* entry);
     DLLLOCAL virtual ~TarOutputStream();
 
     DLLLOCAL virtual const char* getName() override { return "TarOutputStream"; }
@@ -46,8 +46,7 @@ public:
 
 private:
     QoreTarFile* parent;
-    std::string entry_name;
-    int mode;
+    ArchiveEntryGuard entry;
     std::vector<char> buffer;  // Buffer data until close
     bool closed;
 };

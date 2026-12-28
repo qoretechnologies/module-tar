@@ -25,12 +25,13 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Compress data to TAR data provider
-public class TarCompressDataDataProvider inherits AbstractDataProvider {
+public class TarCompressDataDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "compress",
             "desc": "Compress data into an in-memory TAR archive",
             "type": "TarCompressDataDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -38,12 +39,11 @@ public class TarCompressDataDataProvider inherits AbstractDataProvider {
         static TarCompressDataResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -76,16 +76,18 @@ public class TarCompressDataDataProvider inherits AbstractDataProvider {
             "format": format,
         };
 
-        TarFile tar(create_opts);
+        TarFile tar(create_opts, limits);
 
         int entry_count = 0;
         if (req.files) {
             foreach hash<auto> file in (req.files) {
                 string name = file.name;
-                if (file.data) {
+                if (exists file.data) {
                     tar.add(name, file.data);
-                } else if (file.text) {
+                } else if (exists file.text) {
                     tar.add(name, file.text);
+                } else {
+                    throw "TAR-ERROR", sprintf("the file '%s' has no data or text", name);
                 }
                 entry_count++;
             }

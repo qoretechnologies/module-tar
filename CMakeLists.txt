@@ -43,6 +43,7 @@ endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(QPP_SRC
+    src/QC_TarLimits.qpp
     src/QC_TarFile.qpp
     src/QC_TarEntry.qpp
     src/QC_TarInputStream.qpp
@@ -51,6 +52,9 @@ set(QPP_SRC
 
 set(CPP_SRC
     src/tar-module.cpp
+    src/TarLimits.cpp
+    src/TarReader.cpp
+    src/TarSource.cpp
     src/QoreTarFile.cpp
     src/TarInputStream.cpp
     src/TarOutputStream.cpp
@@ -76,6 +80,7 @@ set(QORE_DOX_TMPL_SRC
     docs/guide-tarentryinfo.dox.tmpl
     docs/guide-tarerrors.dox.tmpl
     docs/guide-tarformats.dox.tmpl
+    docs/guide-tarlimits.dox.tmpl
     docs/guide-tarqtar.dox.tmpl
     docs/guide-tarquickstart.dox.tmpl
     docs/guide-tarreleasenotes.dox.tmpl
@@ -123,6 +128,7 @@ list(APPEND MODULE_DOX_INPUT
     ${CMAKE_CURRENT_BINARY_DIR}/guide-tarentryinfo.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-tarerrors.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-tarformats.dox
+    ${CMAKE_CURRENT_BINARY_DIR}/guide-tarlimits.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-tarqtar.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-tarquickstart.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-tarreleasenotes.dox

@@ -11,7 +11,7 @@
 %bcond_without tests
 %bcond_without docs
 Name: qore-tar-module
-Version: 1.0.0
+Version: 1.2.0
 Release: 1%{?dist}
 Summary: TAR archives, compression and encryption for Qore
 License: MIT
@@ -85,6 +85,7 @@ hardlink -t -O %{buildroot}%{_docdir}/%{name}-doc
 %check
 %if %{with tests}
 . %{_rpmconfigdir}/qore/module-env.sh
+python3 -B -W error -m unittest discover -s test -p test_glob_pattern.py -v
 for test in test/*.qtest; do
   timeout 180 /usr/bin/qore -b --enable-debug \
     -l "$PWD/build/tar-api-$(/usr/bin/qore --latest-module-api).qmod" \
@@ -109,5 +110,8 @@ qore-data-provider-i18n --no-color --check-source-tree --require-standard-locale
 %doc %{_docdir}/%{name}-doc/
 %endif
 %changelog
+* Mon Dec 28 2026 David Nichols <david@qore.org> - 1.2.0-1
+- Update to version 1.2.0: limits for what one call can read from an archive.
+
 * Thu Oct 01 2026 David Nichols <david@qore.org> - 1.0.0-1
 - Package archive tools, provider resources and tests with preserved AOT metadata.

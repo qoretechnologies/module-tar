@@ -25,7 +25,7 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Decrypt archive data provider
-public class TarDecryptArchiveDataProvider inherits AbstractDataProvider {
+public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "decrypt",
@@ -35,6 +35,7 @@ public class TarDecryptArchiveDataProvider inherits AbstractDataProvider {
                 "- **Key mode**: assumes `[IV] + [ciphertext]` format\n\n"
                 "Provide the same `key` or `password` that was used for encryption",
             "type": "TarDecryptArchiveDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -42,12 +43,11 @@ public class TarDecryptArchiveDataProvider inherits AbstractDataProvider {
         static TarDecryptArchiveResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -152,10 +152,14 @@ public class TarDecryptArchiveDataProvider inherits AbstractDataProvider {
         # AES-CBC is not authenticated; a wrong key can produce valid padding.
         # The decrypted payload must still be a valid tar archive.
         try {
-            TarFile tar(archive_data);
+            TarFile tar(archive_data, limits);
             tar.entries();
             tar.close();
         } catch (hash<ExceptionInfo> ex) {
+            # the data is an archive then, so the key is right
+            if (ex.err == "TAR-LIMIT-ERROR") {
+                rethrow;
+            }
             throw "DECRYPT-ERROR", sprintf("decrypted data is not a valid tar archive; "
                 "the key or password is likely incorrect: %s: %s", ex.err, ex.desc);
         }

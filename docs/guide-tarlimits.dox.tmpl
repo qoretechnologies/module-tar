@@ -1,0 +1,98 @@
+/* Copyright (C) 2026 Qore Technologies, s.r.o. */
+
+/** @page tarlimits Limits
+
+    @tableofcontents
+
+    An archive can be much smaller than its content. So each call
+    that reads an archive counts what it reads, and ends with \c TAR-LIMIT-ERROR when a limit is reached. So does each
+    call that adds files and directories to an archive.
+
+    |!Option|!Default|!What is counted
+    |\c max_entries|250000|the entries of an archive, and the directories that are made for their paths; the files and directories that are added
+    |\c max_entry_size|1 GiB|the content of one entry that is returned in memory
+    |\c max_memory_size|1 GiB|the content that a call returns in memory, and the names and other information of all entries that it returns or needs; the paths of what is added; also the size of a new archive in memory
+    |\c max_total_size|64 GiB|all data that a call unpacks, or reads from files to add it
+    |\c max_ratio|200|how many times larger than the whole archive the unpacked data can be; compared only when a call has unpacked more than 8 GiB, so it ends nothing below that
+
+    The headers of one entry, with its long names, its attributes and its map of a sparse file, can have 16 MiB; larger
+    ones are refused with \c TAR-ERROR. The access lists of one entry can have 128 KiB, and a compressed archive cannot
+    have more than 5 MiB in one piece that unpacks to nothing.
+
+    @section tarlimits_set Setting Limits
+
+    @ref Qore::Tar::TarLimits "TarLimits" has the limits. An object of this class is given to the constructor of a
+    @ref Qore::Tar::TarFile "TarFile" or to @ref Qore::Tar::TarFile::setLimits() "TarFile::setLimits()":
+
+    @code{.py}
+# an archive with the image of a disk that is nearly empty
+TarLimits limits(<TarLimitOptions>{"max_ratio": 10000});
+TarFile tar("disk.tar.xz", "r", NOTHING, limits);
+tar.extractAll(<TarExtractOptions>{"destination": "/dest"});
+    @endcode
+
+    The providers of the @ref tardataproviderintro "TarDataProvider" module have an option of the same name for each
+    limit; it is given when a provider is created, and the requests have none:
+
+    @verbatim qdp 'tar{max_entries=1000}/archive/list' archive_path=archive.tar.gz
+    @endverbatim
+
+    \c qtar has the option <tt>--limit</tt>, as in <tt>qtar extract --limit max_total_size=100G archive.tar.gz</tt>.
+
+    Code that a sandbox governs, or that is restricted from the \c PROCESS_CONTROL functional domain, cannot raise a
+    limit: a new @ref Qore::Tar::TarLimits "TarLimits" object cannot have more than the defaults, and
+    @ref Qore::Tar::TarFile::setLimits() "TarFile::setLimits()" cannot raise what is set. This also holds for code
+    that an object was lent to. Who gets an archive or a provider from the host uses it with the limits that the host
+    has set, and can lower them.
+
+    @section tarlimits_count How It Is Counted
+
+    - Each call counts for itself. Code that reads the entries of an archive one by one must count them itself.
+      @ref Qore::Tar::TarFile::readAll() "TarFile::readAll()" reads several entries in one call.
+    - A @ref Qore::Tar::TarInputStream "TarInputStream" counts what is read from it, with the limits that the archive
+      had when it was opened.
+    - The entries of a compressed archive can only be found by unpacking all that is before them. So a call counts
+      all of it, with the headers and the entries that it skips, also if it only lists the archive or reads one entry.
+      In an archive without compression, data that is skipped is only counted if it is read.
+    - The headers of an entry can need up to 32 times their size in memory, which is checked with \c max_memory_size
+      while they are read.
+    - A directory that an extraction makes counts for \c max_entries, unless it is an entry itself, and its path for
+      \c max_memory_size.
+    - An archive that is read from a stream is kept in memory; its size counts for \c max_memory_size.
+    - A new archive in memory is counted while entries are added to it. When it reaches \c max_memory_size, it is not
+      complete and cannot be used.
+    - To add entries to an archive file, its old entries are copied to a new file when it is opened, which counts as
+      each other call that reads the archive.
+    - @ref Qore::Tar::TarFile::addPath() "TarFile::addPath()" and @ref Qore::Tar::TarFile::addFile()
+      "TarFile::addFile()" count before they add anything.
+    - The image of a disk that is nearly empty can be compressed to less than a thousandth of its size. It needs a
+      higher \c max_ratio if it is larger than 8 GiB.
+    - The size of an archive that is read from a pipe is not known; the unpacked data is compared with what was read.
+    - The action \c decompress-data makes two calls, one for the list and one for the content, and the limits hold for
+      each of them.
+    - @ref Qore::Tar::TarInputStream::read() "TarInputStream::read()" returns as much as its caller asks for, within
+      \c max_total_size.
+    - There is no limit for the time. Each call ends when its thread is cancelled.
+
+    @section tarlimits_error The Exception
+
+    The argument of \c TAR-LIMIT-ERROR is a hash with these keys:
+    - \c limit: the name of the option
+    - \c allowed: its value
+    - \c entry: the name of the entry that was read, if it is about one
+    - \c written: the paths of the files, directories and links that the call has made; they stay there. The file of
+      the entry that reached the limit is not there, and an old file of its name stays as it was.
+
+    An archive file that was opened to add entries stays as it is if a call fails; see @ref tarerrorsguide.
+
+    @code{.py}
+try {
+    tar.extractAll(<TarExtractOptions>{"destination": "/dest"});
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err == "TAR-LIMIT-ERROR") {
+        printf("%s; %d files and directories were made\n", ex.desc, ex.arg.written.size());
+    }
+    rethrow;
+}
+    @endcode
+*/

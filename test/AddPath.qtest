@@ -1,0 +1,1450 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Qore tar module: tests of what is added to archives
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+
+%requires tar
+%requires reflection
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires TarDataProvider
+
+%exec-class AddPathTest
+
+/** What is added to archives, and what is left of them if a call fails
+*/
+#! a stream that gives its data to a closure, and counts the objects that are there
+class KeepingStream inherits OutputStream {
+    public {
+        *TarFile archive;
+    }
+    private {
+        code keep;
+        code count;
+    }
+
+    constructor(code keep, code count) {
+        self.keep = keep;
+        self.count = count;
+        count(1);
+    }
+
+    destructor() {
+        count(-1);
+    }
+
+    write(binary data) {
+        keep(data);
+    }
+
+    close() {
+    }
+}
+
+#! a stream with data, which counts the objects that are there
+class ReadingStream inherits InputStream {
+    private {
+        BinaryInputStream data;
+        code count;
+    }
+
+    constructor(binary data, code count) {
+        self.data = new BinaryInputStream(data);
+        self.count = count;
+        count(1);
+    }
+
+    destructor() {
+        count(-1);
+    }
+
+    *binary read(int limit) {
+        return data.read(limit);
+    }
+
+    int peek() {
+        return data.peek();
+    }
+}
+
+#! streams that call a closure in each call
+class HookOutputStream inherits OutputStream {
+    public {
+        binary data;
+        *code hook;
+    }
+
+    write(binary part) {
+        if (hook) {
+            hook();
+        }
+        data += part;
+    }
+
+    close() {
+    }
+}
+
+class HookInputStream inherits InputStream {
+    public {
+        *code hook;
+    }
+    private {
+        BinaryInputStream data;
+    }
+
+    constructor(binary data) {
+        self.data = new BinaryInputStream(data);
+    }
+
+    *binary read(int limit) {
+        if (hook) {
+            hook();
+        }
+        return data.read(min(limit, 700));
+    }
+
+    int peek() {
+        return data.peek();
+    }
+}
+
+#! a stream that takes a number of bytes
+class FailingStream inherits OutputStream {
+    private {
+        int allowed;
+    }
+
+    constructor(int allowed) {
+        self.allowed = allowed;
+    }
+
+    write(binary data) {
+        allowed -= data.size();
+        if (allowed < 0) {
+            throw "STREAM-FULL", "no space";
+        }
+    }
+
+    close() {
+    }
+}
+
+class AddPathTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("tar-add-path-");
+        int count = 0;
+
+        #! a file whose content is shorter than its size
+        const ShortDir = "/sys/kernel/mm/transparent_hugepage";
+        const ShortFile = ShortDir + "/enabled";
+
+        #! the compressions by the extension of the file
+        const Extensions = ("tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lz4");
+    }
+
+    constructor() : Test("tar add path", "1.0") {
+        addTestCase("what is added", \contentTest());
+        addTestCase("options", \optionTest());
+        addTestCase("links", \linkTest());
+        addTestCase("other objects", \otherTest());
+        addTestCase("the archive itself", \archiveItselfTest());
+        addTestCase("the progress", \progressTest());
+        addTestCase("the policy", \policyTest());
+        addTestCase("a link that changes", \changingLinkTest());
+        addTestCase("a path that is too long", \tooLongTest());
+        addTestCase("deep directories", \deepTest());
+        addTestCase("limits", \limitsTest());
+        addTestCase("addFile", \addFileTest());
+        addTestCase("the object of a stream", \streamObjectTest());
+        addTestCase("calls of an archive from its stream", \streamCallTest());
+        addTestCase("calls of an archive from the stream of another one", \sourceCallTest());
+        addTestCase("a call that fails in an entry", \failedCallTest());
+        addTestCase("an archive that entries are added to", \appendTest());
+        addTestCase("a cancelled call", \cancelTest());
+        addTestCase("a thread that is cancelled before the call", \cancelledTest());
+        addTestCase("a file that grows", \growTest());
+        addTestCase("a directory that is replaced", \replacedTest());
+        addTestCase("a directory that is moved", \movedTest());
+        addTestCase("the actions", \actionTest());
+        addTestCase("patterns", \patternTest());
+
+        set_return_value(main());
+    }
+
+    private string newDir() {
+        string rv = tmp.path + "/" + ++count;
+        mkdir(rv);
+        return rv;
+    }
+
+    private static writeData(string path, data d) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(d);
+        f.close();
+    }
+
+    #! makes a tree with three directories and three files
+    private string newTree() {
+        string rv = newDir();
+        mkdir(rv + "/a");
+        mkdir(rv + "/a/b");
+        writeData(rv + "/f", "file f");
+        writeData(rv + "/a/g", strmul("g", 100000));
+        writeData(rv + "/a/b/empty", "");
+        return rv;
+    }
+
+    private static TarLimits limits(string name, int value) {
+        return new TarLimits(cast<hash<TarLimitOptions>>({name: value}));
+    }
+
+    #! returns the archive for reading
+    private static TarFile archived(TarFile tar) {
+        return new TarFile(tar.toData());
+    }
+
+    private static list<string> names(TarFile tar) {
+        return sort(map $1.name, tar.entries());
+    }
+
+    #! returns the names of the entries that addPath() makes
+    private static list<string> added(string path, *hash<TarAddOptions> opts, string name = "x") {
+        TarFile tar();
+        int n = tar.addPath(name, path, opts);
+        list<string> rv = names(archived(tar));
+        if (n != rv.size()) {
+            throw "COUNT", sprintf("%d: %y", n, rv);
+        }
+        return rv;
+    }
+
+    #! Returns True if this system has a file that ends before its size
+    private static bool hasShortFile() {
+        return is_file(ShortFile) && hstat(ShortFile).size > File::readTextFile(ShortFile).size();
+    }
+
+    #! makes a file without content on the disk; reading it takes some seconds
+    private static makeLarge(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        f.setPos(2 * 1024 * 1024 * 1024);
+        f.write("x");
+    }
+
+    contentTest() {
+        string dir = newTree();
+        chmod(dir + "/f", 0640);
+        chmod(dir + "/a", 0750);
+        list<string> all = ("x/", "x/a/", "x/a/b/", "x/a/b/empty", "x/a/g", "x/f");
+        assertEq(all, added(dir));
+        assertEq(all, added(dir + "/"));
+        assertEq(all, added(dir, NOTHING, "x/"));
+        assertEq(("x/", "x/b/", "x/b/empty", "x/g"), added(dir + "/a"));
+        assertEq(("x",), added(dir + "/f"));
+        assertEq(("a/", "a/b/", "a/b/empty", "a/g", "f"), added(dir, NOTHING, ""), "no name for the directory");
+        assertEq(("/", "/a/", "/a/b/", "/a/b/empty", "/a/g", "/f"), added(dir, NOTHING, "/"));
+        string old = getcwd();
+        {
+            chdir(dir);
+            on_exit chdir(old);
+            assertEq(all, added("."));
+            assertEq(("x/", "x/b/", "x/b/empty", "x/g"), added("a"));
+            assertEq(("x",), added("f"));
+        }
+
+        foreach int format in ((TAR_FORMAT_PAX, TAR_FORMAT_GNU, TAR_FORMAT_USTAR)) {
+            TarFile tar(<TarCreateOptions>{"format": format});
+            assertEq(6, tar.addPath("ä", dir));
+            tar = archived(tar);
+            # each directory comes before what it contains
+            hash<string, bool> seen;
+            foreach hash<TarEntryInfo> info in (tar.entries()) {
+                string parent = dirname(info.name.endsWith("/") ? info.name.substr(0, -1) : info.name) + "/";
+                assertTrue(info.name == "ä/" || seen{parent}, info.name);
+                seen{info.name} = True;
+                hash<StatInfo> st = hstat(dir + info.name.substr(1));
+                assertEq(info.name.endsWith("/"), info.is_directory, info.name);
+                assertEq((st.mode & 0777, st.uid, st.gid), (info.mode & 0777, info.uid, info.gid), info.name);
+                assertEq(get_epoch_seconds(st.mtime), get_epoch_seconds(info.modified), info.name);
+            }
+            assertEq("file f", tar.readText("ä/f"));
+            assertEq(strmul("g", 100000), tar.readText("ä/a/g"));
+            assertEq(0, tar.read("ä/a/b/empty").size());
+        }
+        assertThrows("TAR-ERROR", "failed to add path", sub () { added(dir + "/none"); });
+        assertThrows("TAR-ERROR", "failed to add path", sub () { added(dir + "/f/"); });
+        assertThrows("TAR-ERROR", "failed to add path", sub () { added(""); });
+        # nothing is added if something cannot be read
+        if (getuid()) {
+            chmod(dir + "/a/b", 0);
+            on_exit chmod(dir + "/a/b", 0755);
+            TarFile tar();
+            assertThrows("TAR-ERROR", dir + "/a/b/", sub () { tar.addPath("x", dir); });
+            tar.add("a", binary("a"));
+            assertEq(("a",), names(archived(tar)));
+        }
+        # a directory that cannot be written to can be extracted
+        chmod(dir + "/a", 0555);
+        TarFile tar();
+        tar.addPath("x", dir);
+        chmod(dir + "/a", 0755);
+        string out = newDir();
+        archived(tar).extractAll(<TarExtractOptions>{"destination": out});
+        assertEq(0555, hstat(out + "/x/a").mode & 0777);
+        chmod(out + "/x/a", 0755);
+        assertEq(100000, hstat(out + "/x/a/g").size);
+        # a closed archive, and one that is read
+        tar.close();
+        assertThrows("TAR-ERROR", "closed", sub () { tar.addPath("x", dir); });
+        assertThrows("TAR-ERROR", "not open for writing", sub () { (new TarFile(tar.toData())).addPath("x", dir); });
+    }
+
+    optionTest() {
+        string dir = newTree();
+        symlink("f", dir + "/l");
+        hash<TarAddOptions> opts = <TarAddOptions>{
+            "mode": 0600,
+            "uid": 12,
+            "gid": 13,
+            "uname": "someone",
+            "gname": "group",
+            "modified": 2020-02-03Z,
+        };
+        TarFile tar();
+        tar.addPath("x", dir, opts);
+        tar.addFile("file", dir + "/f", opts);
+        tar.add("data", binary("d"), opts);
+        tar.add("text", "t", NOTHING, opts);
+        tar.addDirectory("dir", opts);
+        tar.addSymlink("link", "f", opts);
+        tar.addHardlink("hard", "file", opts);
+        TarOutputStream os = tar.getOutputStream("stream", opts);
+        os.write(binary("s"));
+        os.close();
+        list<hash<TarEntryInfo>> entries = archived(tar).entries();
+        assertEq(7 + 7, entries.size());
+        foreach hash<TarEntryInfo> info in (entries) {
+            assertEq((12, 13, "someone", "group", 2020-02-03Z),
+                (info.uid, info.gid, info.uname, info.gname, info.modified), info.name);
+            if (!info.is_hardlink) {
+                assertEq(0600, info.mode & 0777, info.name);
+            }
+        }
+        # the permissions of the files are not kept
+        chmod(dir + "/f", 0400);
+        chmod(dir + "/a", 0700);
+        tar = new TarFile();
+        opts = <TarAddOptions>{"preserve_permissions": False};
+        tar.addPath("x", dir, opts);
+        tar.addFile("file", dir + "/f", opts);
+        foreach hash<TarEntryInfo> info in (archived(tar).entries()) {
+            assertEq(info.is_directory ? 0755 : info.is_symlink ? 0777 : 0644, info.mode & 0777, info.name);
+        }
+    }
+
+    linkTest() {
+        string outside = newTree();
+        string dir = newTree();
+        symlink(outside + "/f", dir + "/file");
+        symlink(outside, dir + "/directory");
+        symlink("..", dir + "/a/up");
+        symlink("/none", dir + "/dangling");
+        symlink("a", dir + "/a2");
+        TarFile tar();
+        tar.addPath("x", dir);
+        hash<string, string> links = map {$1.name: $1.link_target}, archived(tar).entries(), $1.is_symlink;
+        assertEq({
+            "x/a/up": "..",
+            "x/a2": "a",
+            "x/dangling": "/none",
+            "x/directory": outside,
+            "x/file": outside + "/f",
+        }, map {$1: links{$1}}, sort(keys links));
+        assertEq(6 + 5, archived(tar).entryCount());
+        # the path itself is followed
+        assertEq(("x",), added(dir + "/file"));
+        assertEq(6, added(dir + "/directory").size());
+        assertThrows("TAR-ERROR", "failed to add path", sub () { added(dir + "/dangling"); });
+
+        # all links are followed
+        hash<TarAddOptions> opts = <TarAddOptions>{"dereference_symlinks": True};
+        assertThrows("TAR-ERROR", "dangling", sub () { added(dir, opts); });
+        unlink(dir + "/dangling");
+        tar = new TarFile();
+        tar.addPath("x", dir, opts);
+        tar = archived(tar);
+        assertEq((), (select tar.entries(), $1.is_symlink));
+        # each directory once: "a" or "a2" is left out, and "up"
+        assertEq(6 + 6 + 1, tar.entryCount(), sprintf("%y", names(tar)));
+        assertEq("file f", tar.readText("x/file"));
+        assertEq(strmul("g", 100000), tar.readText("x/directory/a/g"));
+        assertEq(1, (select tar.entries(), $1.name =~ /^x\/a2?\/g$/).size());
+    }
+
+    otherTest() {
+        # they are left out
+        string dir = newTree();
+        list<string> all = added(dir);
+        assertEq(0, system("mkfifo " + dir + "/a/pipe"));
+        assertEq(all, added(dir));
+        assertEq((), added(dir + "/a/pipe"));
+        assertEq((), added("/dev/null"));
+        symlink("/dev/null", dir + "/null");
+        assertEq(all, added(dir, <TarAddOptions>{"dereference_symlinks": True}));
+    }
+
+    archiveItselfTest() {
+        string dir = newDir();
+        writeData(dir + "/f", "file");
+        mkdir(dir + "/sub");
+        string path = dir + "/sub/a.tar";
+        list<string> expected = ("x/", "x/f", "x/sub/");
+        foreach string mode in ("w", "a") {
+            TarFile tar(path, mode);
+            assertEq(3, tar.addPath("x", dir));
+            # also with another name
+            assertEq(0, system(sprintf("ln %s %s/other", path, dir)));
+            assertEq(0, tar.addPath("x", dir + "/other"));
+            assertEq(0, tar.addPath("x", path));
+            foreach string name in (path, dir + "/other") {
+                assertThrows("TAR-ERROR", "the archive itself", sub () { tar.addFile("a", name); });
+            }
+            tar.close();
+            unlink(dir + "/other");
+            assertEq(sort(mode == "w" ? expected : expected + expected), names(new TarFile(path)), mode);
+        }
+        # another archive is a file as any other
+        TarFile tar(dir + "/b.tar", "w");
+        tar.addPath("x", dir);
+        tar.close();
+        assertEq(sort(expected + "x/sub/a.tar"), names(new TarFile(dir + "/b.tar")));
+    }
+
+    progressTest() {
+        string dir = newTree();
+        list<string> seen = ();
+        TarFile tar();
+        code progress = sub (string name, int current, int total) {
+            push seen, sprintf("%s %d %d", name, current, total);
+        };
+        assertEq(6, tar.addPath("x", dir, NOTHING, progress));
+        assertEq(5, tar.addPath("", dir, NOTHING, progress));
+        list<string> all = map $1.name, archived(tar).entries();
+        assertEq((map sprintf("%s %d 6", all[$1], $1 + 1), xrange(0, 6))
+            + (map sprintf("%s %d 5", all[$1 + 6], $1 + 1), xrange(0, 5)), seen);
+
+        # the archive cannot be changed by the closure
+        foreach code call in (
+            sub () { tar.add("a", binary("a")); },
+            sub () { tar.addPath("a", dir); },
+            sub () { tar.close(); },
+            sub () { tar.toData(); },
+        ) {
+            tar = new TarFile();
+            int refused = 0;
+            tar.addPath("x", dir, NOTHING, sub (string name, int current, int total) {
+                try {
+                    call();
+                } catch (hash<ExceptionInfo> ex) {
+                    refused += ex.err == "TAR-ERROR" && ex.desc =~ /a path is added to it/ ? 1 : 0;
+                }
+            });
+            assertEq((6, 6), (refused, archived(tar).entryCount()));
+        }
+
+        # an exception ends the call
+        code stop = sub (string name, int current, int total) { throw "STOP"; };
+        tar = new TarFile();
+        assertThrows("STOP", sub () { tar.addPath("x", dir, NOTHING, stop); });
+        assertThrows("TAR-ERROR", "not complete", sub () { tar.toData(); });
+    }
+
+    policyTest() {
+        string dir = newTree();
+        string outside = newTree();
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        sm.addFilesystemDeniedPath(dir + "/a/b");
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        # returns the names of the entries, or the error; the archive must be empty after an error
+        code<auto(string, *TarLimits, *bool)> add = auto sub (string path, *TarLimits limits, *bool follow) {
+            return SandboxManager::callGoverned(auto sub () {
+                TarFile tar();
+                if (limits) {
+                    tar.setLimits(limits);
+                }
+                try {
+                    tar.addPath("x", path, <TarAddOptions>{"dereference_symlinks": follow});
+                } catch (hash<ExceptionInfo> ex) {
+                    return (archived(tar).entryCount(), ex.err);
+                }
+                return names(archived(tar));
+            }, p);
+        };
+        list<auto> denied = (0, "FILESYSTEM-ACCESS-DENIED");
+        assertEq(denied, add(dir));
+        assertEq(denied, add(dir + "/a"));
+        assertEq(denied, add(dir + "/a/b"));
+        assertEq(denied, add(dir + "/a/b/empty"));
+        assertEq(denied, add(outside));
+        assertEq(denied, add(outside + "/none"));
+        assertEq(("x",), add(dir + "/f"));
+        assertEq(("x",), add(dir + "/a/g"));
+        # nothing of a directory that is denied is looked at
+        map writeData(dir + "/a/b/" + $1, "x"), xrange(0, 20);
+        assertEq(denied, add(dir, limits("max_entries", 10)));
+        remove_tree(dir + "/a/b");
+        assertEq(("x/", "x/a/", "x/a/g", "x/f"), add(dir));
+        # links are added as links, wherever they lead; they are not followed there
+        symlink(outside, dir + "/a/out");
+        symlink(outside + "/f", dir + "/out");
+        assertEq(("x/", "x/a/", "x/a/g", "x/a/out", "x/f", "x/out"), add(dir));
+        assertEq(denied, add(dir, NOTHING, True));
+        assertEq(denied, add(dir + "/out"));
+        assertEq(denied, add(dir + "/a/out"));
+
+        # the action
+        AbstractDataProvider prov = SandboxManager::callGoverned(AbstractDataProvider sub () {
+            return DataProvider::getFactoryObjectFromString("tar/directory/archive");
+        }, p);
+        string archives = newDir();
+        sm.addFilesystemAllowedPath(archives, QSEC_ALL);
+        hash<auto> req = {"directory_path": dir, "archive_path": archives + "/a.tar"};
+        assertEq(6, prov.doRequest(req).entry_count);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { prov.doRequest(req + {"follow_symlinks": True}); });
+
+        # a new file is made to add entries to an archive
+        string path = archives + "/a.tar";
+        code<nothing()> append = nothing sub () {
+            SandboxManager::callGoverned(sub () {
+                TarFile tar(path, "a");
+                tar.add("a", binary("a"));
+                tar.close();
+            }, p);
+        };
+        TarFile tar(path, "w");
+        tar.close();
+        append();
+        assertEq(("a",), names(new TarFile(path)));
+        sm = new SandboxManager();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(path, QSEC_ALL);
+        p = new Program(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", append);
+        assertEq((("a",), ("a.tar",)), (names(new TarFile(path)), listDir(archives)));
+    }
+
+    #! returns the names of what is in a directory, also those that start with a dot
+    private static list<string> listDir(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.list());
+    }
+
+    changingLinkTest() {
+        # a link on the way to the path changes meanwhile: nothing of the other directory is seen
+        string dir = newDir();
+        string outside = newDir();
+        mkdir(dir + "/in");
+        mkdir(dir + "/in/d");
+        writeData(dir + "/in/d/f", "file");
+        mkdir(outside + "/d");
+        writeData(outside + "/d/f", "outside");
+        writeData(outside + "/d/secret", "outside");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        symlink("in", dir + "/link");
+        Counter done(1);
+        bool stop = False;
+        background sub () {
+            on_exit done.dec();
+            while (!stop) {
+                foreach string target in (outside, "in") {
+                    symlink(target, dir + "/next");
+                    rename(dir + "/next", dir + "/link");
+                }
+            }
+        }();
+        # also after an exception: nothing else ends the thread
+        on_exit stop = True;
+        hash<string, int> seen;
+        hash<string, code<nothing(TarFile)>> calls = {
+            "file": nothing sub (TarFile tar) { tar.addPath("x", dir + "/link/d/f"); },
+            "directory": nothing sub (TarFile tar) { tar.addPath("x", dir + "/link/d"); },
+            "followed": nothing sub (TarFile tar) {
+                tar.addPath("x", dir + "/link/d", <TarAddOptions>{"dereference_symlinks": True});
+            },
+            "addFile": nothing sub (TarFile tar) { tar.addFile("x", dir + "/link/d/f"); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            int wrong = 0;
+            code call = i.value;
+            # it takes some thousand calls until the link changes at the right places
+            SandboxManager::callGoverned(sub () {
+                for (int n = 0; n < 20000; ++n) {
+                    TarFile tar();
+                    try {
+                        call(tar);
+                        ++seen.ok;
+                    } catch (hash<ExceptionInfo> ex) {
+                        ++seen{ex.err};
+                        # no error names what is there
+                        if (ex.desc =~ /secret/ || ex.desc.find(outside) != -1) {
+                            ++wrong;
+                        }
+                        continue;
+                    }
+                    hash<auto> all = archived(tar).readAll();
+                    if (exists (map True, all.pairIterator(), $1.key =~ /secret/ || $1.value != binary("file"))[0]) {
+                        ++wrong;
+                    }
+                }
+            }, p);
+            assertEq(0, wrong, i.key);
+        }
+        stop = True;
+        done.waitForZero();
+        assertGt(0, seen.ok, sprintf("%y", seen));
+        assertGt(0, seen."FILESYSTEM-ACCESS-DENIED", sprintf("%y", seen));
+        assertEq((), (select keys seen, !inlist($1, ("ok", "TAR-ERROR", "FILESYSTEM-ACCESS-DENIED"))));
+    }
+
+    tooLongTest() {
+        # a path that the system does not take as one name, below a directory that it does take
+        string dir = newDir();
+        string path;
+        foreach string part in ("/b", "/a") {
+            path = dir + part;
+            mkdir(path);
+            for (int i = 0; i < 15; ++i) {
+                path += "/" + strmul("d", 200);
+                mkdir(path);
+            }
+            if (part == "/a") {
+                rename(dir + "/b", path + "/b");
+            }
+        }
+        # only with both parts next to each other again can every system remove them
+        on_exit rename(path + "/b", dir + "/b");
+        TarFile tar();
+        assertThrows("TAR-ERROR", "too long", sub () { tar.addPath("x", dir); });
+        assertEq(0, archived(tar).entryCount());
+    }
+
+    deepTest() {
+        # more directories below each other than the process can open files, with one behind them on each level
+        string dir = newDir();
+        string path = dir;
+        for (int i = 0; i < 300; ++i) {
+            path += "/d";
+            mkdir(path);
+            if (!(i % 50)) {
+                writeData(path + "/f", i.toString());
+            }
+        }
+        foreach string option in ("", "--dereference") {
+            string archive = newDir() + "/a.tar";
+            string out = backquote(sprintf("ulimit -n 100 && qore %s/../bin/qtar create -C %s %s %s %s 2>&1",
+                get_script_dir(), tmp.path, option, archive, basename(dir)));
+            TarFile tar(archive);
+            assertEq(307, tar.entryCount(), out);
+            assertEq("250", tar.readText(basename(dir) + strmul("/d", 251) + "/f"));
+        }
+    }
+
+    limitsTest() {
+        string dir = newTree();
+        # the lowest value with which the call ends normally
+        code<nothing(string, int)> check = nothing sub (string name, int value) {
+            TarFile tar(NOTHING, limits(name, value));
+            tar.addPath("x", dir);
+            assertEq(6, (new TarFile(tar.toData())).entryCount(), name);
+            tar = new TarFile(NOTHING, limits(name, value - 1));
+            try {
+                tar.addPath("x", dir);
+                fail(name);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(("TAR-LIMIT-ERROR", name, value - 1), (ex.err, ex.arg.limit, ex.arg.allowed), ex.desc);
+                assertTrue(ex.arg.entry.startsWith(dir), name);
+            }
+            # nothing was added
+            assertEq(0, (new TarFile(tar.toData())).entryCount(), name);
+        };
+        check("max_entries", 6);
+        check("max_total_size", 100006);
+        # the paths; the archive itself is in a file, which does not count
+        int paths = (foldl $1 + $2, (map 128 + 2 * (dir + $1).size(), ("", "/a", "/a/b", "/a/b/empty", "/a/g",
+            "/f")));
+        foreach int value in (paths - 1, paths) {
+            TarFile tar(newDir() + "/a.tar", "w", NOTHING, limits("max_memory_size", value));
+            string result = "ok";
+            try {
+                tar.addPath("x", dir);
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.arg.limit ?? ex.err;
+            }
+            assertEq(value == paths ? "ok" : "max_memory_size", result);
+        }
+        # each call counts for itself
+        TarFile tar(NOTHING, limits("max_entries", 6));
+        tar.addPath("x", dir);
+        tar.addPath("y", dir);
+        tar.setLimits(new TarLimits());
+        assertEq(12, archived(tar).entryCount());
+    }
+
+    addFileTest() {
+        string dir = newDir();
+        string path = dir + "/f";
+        writeData(path, strmul("text", 100000));
+        chmod(path, 0640);
+        symlink(path, dir + "/link");
+        symlink("none", dir + "/dangling");
+        assertEq(0, system("mkfifo " + dir + "/pipe"));
+        TarFile tar();
+        foreach string name in (dir, dir + "/pipe", "/dev/null") {
+            assertThrows("TAR-ERROR", "not a regular file", sub () { tar.addFile("a", name); });
+        }
+        assertThrows("TAR-ERROR", "failed to add file", sub () { tar.addFile("a", dir + "/dangling"); });
+        assertThrows("TAR-ERROR", "failed to add file", sub () { tar.addFile("a", dir + "/none"); });
+        tar.addFile("a", path);
+        tar.addFile("b", dir + "/link");
+        tar = archived(tar);
+        assertEq(("a", "b"), names(tar));
+        foreach hash<TarEntryInfo> info in (tar.entries()) {
+            assertEq(strmul("text", 100000), tar.readText(info.name), info.name);
+            assertEq((0640, 400000, "file"), (info.mode & 0777, info.size, info.type), info.name);
+        }
+        # the limits: refused before anything is written
+        tar = new TarFile(NOTHING, limits("max_total_size", 399999));
+        try {
+            tar.addFile("a", path);
+            fail("no limit was reached");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("TAR-LIMIT-ERROR", "max_total_size", path), (ex.err, ex.arg.limit, ex.arg.entry));
+        }
+        tar.setLimits(limits("max_total_size", 400000));
+        tar.addFile("a", path);
+        # each call counts for itself
+        tar.addFile("b", path);
+        tar.setLimits(new TarLimits());
+        assertEq(2, archived(tar).entryCount());
+    }
+
+    #! a stream that no variable holds is there as long as the archive needs it, also for its destructor
+    #! returns the calls of an archive that aren't refused
+    static list<string> getAccepted(TarFile tar) {
+        TarFile other();
+        hash<string, code> calls = {
+            "close": sub () { tar.close(); },
+            "toData": sub () { auto x = tar.toData(); },
+            "entries": sub () { auto x = tar.entries(); },
+            "entryCount": sub () { auto x = tar.entryCount(); },
+            "hasEntry": sub () { auto x = tar.hasEntry("a"); },
+            "getEntry": sub () { auto x = tar.getEntry("a"); },
+            "read": sub () { auto x = tar.read("a"); },
+            "readText": sub () { auto x = tar.readText("a"); },
+            "readAll": sub () { auto x = tar.readAll(); },
+            "verify": sub () { auto x = tar.verify(); },
+            "getInputStream": sub () { auto x = tar.getInputStream("a"); },
+            "getOutputStream": sub () { auto x = tar.getOutputStream("o"); },
+            "add": sub () { tar.add("b", binary("b")); },
+            "addText": sub () { tar.add("b", "b"); },
+            "addDirectory": sub () { tar.addDirectory("d"); },
+            "addSymlink": sub () { tar.addSymlink("l", "a"); },
+            "addHardlink": sub () { tar.addHardlink("h", "a"); },
+            "addFile": sub () { tar.addFile("f", get_script_path()); },
+            "addPath": sub () { auto x = tar.addPath("f", get_script_path()); },
+            "addEntries": sub () { auto x = tar.addEntries(other); },
+            "source of addEntries": sub () { auto x = other.addEntries(tar); },
+            "extractAll": sub () { auto x = tar.extractAll(<TarExtractOptions>{"destination": tmp_location()}); },
+            "extract": sub () {
+                auto x = call_object_method(tar, "extract", "a", <TarExtractOptions>{"destination": tmp_location()});
+            },
+            "extractTo": sub () { tar.extractTo("a", tmp_location() + "/a"); },
+        };
+        list<string> rv = ();
+        foreach hash<auto> i in (calls.pairIterator()) {
+            string err = "none";
+            try {
+                i.value();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+            if (err !~ /^TAR-[A-Z]*ERROR: /) {
+                push rv, i.key + ": " + err;
+            }
+        }
+        return rv;
+    }
+
+    #! an archive gets the entries of another one, which is read from a stream: the stream cannot use the first one
+    sourceCallTest() {
+        binary empty = (new TarFile()).toData();
+        TarFile source();
+        source.add("a", binary("content"));
+        binary data = source.toData();
+        list<string> reads = ("entries", "entryCount", "hasEntry", "getEntry", "read", "readText", "readAll", "verify",
+            "getInputStream", "source of addEntries", "extractAll", "extract", "extractTo");
+        string file = newDir() + "/target.tar";
+        foreach binary from in (data, empty) {
+            foreach string kind in ("memory", "file", "stream") {
+                HookOutputStream os();
+                TarFile tar = kind == "memory" ? new TarFile() : kind == "file" ? new TarFile(file, "w") : new TarFile(os);
+                tar.add("first", binary("1"));
+                HookInputStream is(from);
+                TarFile other(is);
+                int calls = 0;
+                list<string> accepted = ();
+                is.hook = sub () {
+                    ++calls;
+                    accepted += AddPathTest::getAccepted(tar);
+                };
+                string label = sprintf("%s, %d bytes", kind, from.size());
+                assertEq(from == data ? 1 : 0, tar.addEntries(other), label);
+                assertGt(1, calls, label);
+                # an archive in memory can be read
+                assertEq((), (select accepted, !inlist($1.split(":")[0], reads) || kind != "memory"), label);
+                is.hook = NOTHING;
+
+                # the archive is as it was, and can be used again
+                tar.add("last", binary("2"));
+                if (kind == "memory") {
+                    os.data = tar.toData();
+                }
+                tar.close();
+                TarFile written = kind == "file" ? new TarFile(file) : new TarFile(os.data);
+                assertEq(("first",) + (from == data ? ("a",) : ()) + ("last",), (map $1.name, written.entries()), label);
+            }
+        }
+
+        # an exception of the stream: nothing is added, and the archive can be used
+        TarFile tar();
+        HookInputStream is(data);
+        TarFile other(is);
+        is.hook = sub () { throw "MY-ERROR", "no data"; };
+        assertThrows("MY-ERROR", \tar.addEntries(), other);
+        is.hook = NOTHING;
+        assertEq(1, tar.addEntries(other));
+        assertEq({"a": binary("content")}, (new TarFile(tar.toData())).readAll());
+
+        # two archives from streams that use each other
+        HookInputStream one(data);
+        HookInputStream two(data);
+        TarFile first(one);
+        TarFile second(two);
+        int calls = 0;
+        one.hook = sub () { ++calls; assertEq(1, second.entryCount()); };
+        two.hook = sub () { ++calls; assertThrows("TAR-ERROR", "its input stream is read", \first.entryCount()); };
+        assertEq(1, first.entryCount());
+        assertGt(1, calls);
+    }
+
+    #! the methods of the stream run in the middle of a call of the archive: they can't use it
+    streamCallTest() {
+        HookOutputStream os();
+        TarFile tar(os);
+        list<string> accepted = ();
+        int calls = 0;
+        code hook = sub () {
+            ++calls;
+            accepted += AddPathTest::getAccepted(tar);
+        };
+        os.hook = hook;
+        binary content = binary(strmul("content", 10000));
+        tar.add("a", content);
+        tar.add("b", binary("b"));
+        assertEq((), accepted);
+        assertGt(1, calls);
+        tar.close();
+        # a second close() does nothing, as always
+        assertEq((), (select accepted, $1 != "close: none"));
+        accepted = ();
+        TarFile written(os.data);
+        assertEq({"a": content, "b": binary("b")}, written.readAll());
+
+        foreach string method in ("entries", "entryCount", "verify", "readAll") {
+            HookInputStream is(os.data);
+            tar = new TarFile(is);
+            calls = 0;
+            is.hook = hook;
+            assertEq(call_object_method(written, method), call_object_method(tar, method), method);
+            assertEq((), accepted, method);
+            assertGt(1, calls, method);
+            # the stream isn't needed any more
+            is.hook = NOTHING;
+            assertEq(content, tar.read("a"), method);
+        }
+
+        # an exception of the stream: the next call goes on
+        HookInputStream is(os.data);
+        tar = new TarFile(is);
+        is.hook = sub () { throw "MY-ERROR", "no data"; };
+        assertThrows("MY-ERROR", \tar.entries());
+        is.hook = NOTHING;
+        assertEq(2, tar.entryCount());
+    }
+
+    streamObjectTest() {
+        binary data;
+        code keep = nothing sub (binary part) { data += part; };
+        list<int> alive = (0,);
+        code count = nothing sub (int n) { alive[0] += n; };
+        {
+            TarFile tar(new KeepingStream(keep, count));
+            tar.add("a", binary(strmul("a", 30000)));
+            assertEq(1, alive[0]);
+        }
+        assertEq(0, alive[0]);
+        {
+            TarFile tar(new ReadingStream(data, count));
+            assertEq(1, alive[0]);
+            assertEq(30000, tar.read("a").size());
+        }
+        assertEq(0, alive[0]);
+        # a stream that refers to its archive: both are collected
+        foreach bool closed in (True, False) {
+            code ring = sub () {
+                KeepingStream stream(keep, count);
+                TarFile tar(stream);
+                stream.archive = tar;
+                tar.add("a", binary("a"));
+                if (closed) {
+                    tar.close();
+                }
+            };
+            if (closed) {
+                ring();
+            } else {
+                # the stream can be gone before the end of the archive is written
+                try {
+                    ring();
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("OBJECT-ALREADY-DELETED", ex.err);
+                }
+            }
+            assertEq(0, alive[0]);
+        }
+    }
+
+    failedCallTest() {
+        if (!hasShortFile()) {
+            testSkip("no file that is shorter than its size");
+        }
+        hash<string, code<nothing(TarFile)>> calls = {
+            "addFile": nothing sub (TarFile tar) { tar.addFile("bad", ShortFile); },
+            "addPath": nothing sub (TarFile tar) { tar.addPath("bad", ShortDir); },
+        };
+        list<code> later = (
+            sub (TarFile tar) { tar.add("a", binary("a")); },
+            sub (TarFile tar) { tar.add("a", "a"); },
+            sub (TarFile tar) { tar.addFile("a", get_script_path()); },
+            sub (TarFile tar) { tar.addPath("a", get_script_path()); },
+            sub (TarFile tar) { tar.addDirectory("a"); },
+            sub (TarFile tar) { tar.addSymlink("a", "b"); },
+            sub (TarFile tar) { tar.addHardlink("a", "b"); },
+            sub (TarFile tar) { tar.addEntries(new TarFile(archived(new TarFile()).toData())); },
+            sub (TarFile tar) { tar.getOutputStream("a").close(); },
+        );
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach string mode in ("w", "a", "memory", "stream") {
+                foreach string extension in (Extensions) {
+                    string label = sprintf("%s, %s, %s", i.key, mode, extension);
+                    string path = newDir() + "/a." + extension;
+                    *binary before;
+                    if (mode == "a") {
+                        TarFile old(path, "w");
+                        old.add("old", binary(strmul("o", 300)));
+                        old.close();
+                        before = File::readBinaryFile(path);
+                    }
+                    BinaryOutputStream output();
+                    TarFile tar = mode == "memory" ? new TarFile()
+                        : mode == "stream" ? new TarFile(output) : new TarFile(path, mode);
+                    tar.add("one", binary("1"));
+                    assertThrows("TAR-ERROR", NOTHING, i.value, tar, label);
+                    foreach code call in (later) {
+                        assertThrows("TAR-ERROR", "not complete", call, tar, label);
+                    }
+                    if (mode == "memory") {
+                        for (int n = 0; n < 2; ++n) {
+                            assertThrows("TAR-ERROR", "not complete", sub () { tar.toData(); }, NOTHING, label);
+                        }
+                        tar.close();
+                        assertThrows("TAR-ERROR", "not complete", sub () { tar.toData(); }, NOTHING, label);
+                        continue;
+                    }
+                    # nothing more is written
+                    int size = is_file(path) ? hstat(path).size : 0;
+                    assertThrows("TAR-ERROR", "not complete", sub () { tar.close(); }, NOTHING, label);
+                    assertEq(size, is_file(path) ? hstat(path).size : 0, label);
+                    if (mode == "stream") {
+                        assertThrows("TAR-ERROR", sub () { new TarFile(output.getData()).verify(); }, NOTHING, label);
+                    }
+                    # it is closed
+                    tar.close();
+                    if (mode == "a") {
+                        assertEq(before, File::readBinaryFile(path), label);
+                        assertEq((basename(path),), listDir(dirname(path)), label);
+                    }
+                }
+            }
+        }
+        # the disk is full
+        if (is_writable("/dev/full")) {
+            TarFile tar("/dev/full", "w");
+            assertThrows("TAR-ERROR", sub () {
+                for (int i = 0; i < 100; ++i) {
+                    tar.add("a", binary(strmul("a", 1000)));
+                }
+            });
+            assertThrows("TAR-ERROR", "not complete", sub () { tar.add("a", binary("a")); });
+            assertThrows("TAR-ERROR", "not complete", sub () { tar.close(); });
+        }
+        # the caller gets the error of a stream, also at the end
+        foreach int allowed in (0, 35000) {
+            FailingStream output(allowed);
+            TarFile tar(output);
+            hash<ExceptionInfo> info;
+            try {
+                tar.add("a", binary(strmul("a", 30000)));
+                tar.close();
+            } catch (hash<ExceptionInfo> ex) {
+                info = ex;
+            }
+            assertEq(("STREAM-FULL", "no space"), (info.err, info.desc));
+            if (!allowed) {
+                assertThrows("TAR-ERROR", "not complete", sub () { tar.add("a", binary("a")); });
+                assertThrows("TAR-ERROR", "not complete", sub () { tar.close(); });
+            }
+        }
+        # the first error is the one of the call, also if the object goes away with it
+        code fail = sub () {
+            TarFile tar(new FailingStream(0));
+            tar.add("a", binary(strmul("a", 30000)));
+        };
+        assertThrows("STREAM-FULL", "no space", fail);
+        # also an error of the last bytes, which fill the block of 512 bytes and with it the one of 10240
+        TarFile padded(new FailingStream(0));
+        assertThrows("STREAM-FULL", "no space", sub () { padded.add("a", binary(strmul("a", 10240 - 512 - 1))); });
+        assertThrows("TAR-ERROR", "not complete", \padded.close());
+        # entries of another archive that is damaged
+        TarFile source();
+        source.add("a", binary(strmul("a", 1000)));
+        source.add("b", binary(strmul("b", 1000)));
+        TarFile tar();
+        assertThrows("TAR-ERROR", sub () { tar.addEntries(new TarFile(source.toData().substr(0, 2100))); });
+        assertThrows("TAR-ERROR", "not complete", sub () { tar.toData(); });
+    }
+
+    appendTest() {
+        foreach string extension in (Extensions) {
+            string dir = newDir();
+            string path = dir + "/a." + extension;
+            string link = dir + "/link." + extension;
+            TarFile tar(path, "w");
+            tar.add("old", binary("old"));
+            tar.close();
+            chmod(path, 0640);
+            hash<StatInfo> before = hstat(path);
+            binary data = File::readBinaryFile(path);
+            symlink(basename(path), link);
+            foreach string name in (path, link) {
+                tar = new TarFile(name, "a");
+                tar.add("new", binary("new"));
+                # the archive has its new content when it is closed
+                assertEq(data, File::readBinaryFile(path), extension);
+                tar.close();
+                data = File::readBinaryFile(path);
+            }
+            assertTrue(is_link(link));
+            assertEq(("new", "new", "old"), names(new TarFile(path)), extension);
+            hash<StatInfo> after = hstat(path);
+            assertEq((0640, before.uid, before.gid), (after.mode & 0777, after.uid, after.gid), extension);
+            assertEq((basename(path), basename(link)), listDir(dir), extension);
+            # without an explicit call of close()
+            {
+                TarFile other(path, "a");
+                other.add("last", binary("last"));
+            }
+            assertTrue((new TarFile(path)).hasEntry("last"));
+            assertEq((basename(path), basename(link)), listDir(dir), extension);
+        }
+        # there is no archive yet
+        string path = newDir() + "/a.tar";
+        TarFile tar(path, "a");
+        tar.add("a", binary("a"));
+        tar.close();
+        assertEq(("a",), names(new TarFile(path)));
+        if (getuid()) {
+            # no new file can be made: the archive stays
+            chmod(dirname(path), 0555);
+            on_exit chmod(dirname(path), 0755);
+            assertThrows("TAR-ERROR", "failed to make a new file", sub () { new TarFile(path, "a"); });
+            assertEq(("a",), names(new TarFile(path)));
+        }
+        # an entry that is larger than the memory limit
+        string source = newDir() + "/large";
+        writeData(source, strmul("large", 1000000));
+        tar = new TarFile(path, "a", NOTHING, limits("max_memory_size", 100000));
+        tar.addFile("large", source);
+        tar.close();
+        tar = new TarFile(path, "a", NOTHING, limits("max_memory_size", 100000));
+        tar.close();
+        assertEq(5000000, (new TarFile(path)).getEntry("large").size);
+    }
+
+    #! calls the code in a thread that is cancelled meanwhile, and returns the error
+    private static string cancelled(code call) {
+        Counter started(1);
+        Counter done(1);
+        string result = "done";
+        int tid = background sub () {
+            on_exit done.dec();
+            started.dec();
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+            }
+        }();
+        started.waitForZero();
+        # the other thread reads meanwhile
+        compress(strmul("some text ", 3000000));
+        cancel_thread(tid);
+        done.waitForZero();
+        return result;
+    }
+
+    #! calls the code in a thread that was cancelled, and returns the error
+    private static string cancelledBefore(code call) {
+        Counter started(1);
+        Counter never(1);
+        Counter done(1);
+        string result = "done";
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                started.dec();
+                never.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    call();
+                } catch (hash<ExceptionInfo> ex1) {
+                    result = ex1.err;
+                }
+            }
+        }();
+        started.waitForZero();
+        cancel_thread(tid);
+        done.waitForZero();
+        return result;
+    }
+
+    cancelTest() {
+        string dir = newDir();
+        makeLarge(dir + "/large");
+        string path = newDir() + "/a.tar.gz";
+        TarFile tar(path, "w");
+        tar.add("old", binary("old"));
+        tar.close();
+        binary data = File::readBinaryFile(path);
+        foreach code call in (
+            sub () { tar.addFile("large", dir + "/large"); },
+            sub () { tar.addPath("x", dir); },
+        ) {
+            tar = new TarFile(path, "a");
+            assertEq("THREAD-CANCELLED", cancelled(call));
+            assertThrows("TAR-ERROR", "not complete", sub () { tar.close(); });
+            assertEq(data, File::readBinaryFile(path));
+            assertEq(("a.tar.gz",), listDir(dirname(path)));
+        }
+    }
+
+    cancelledTest() {
+        string dir = newTree();
+        binary data = binary(strmul("x", 3 * 1024 * 1024));
+        TarFile tar();
+        hash<string, code> calls = {
+            "add": sub () { tar.add("a", data); },
+            "addFile": sub () { tar.addFile("a", dir + "/f"); },
+            "addPath": sub () { tar.addPath("a", dir); },
+        };
+        map writeData(dir + "/f" + $1, "x"), xrange(0, 250);
+        foreach hash<auto> i in (calls.pairIterator()) {
+            tar = new TarFile();
+            assertEq("THREAD-CANCELLED", cancelledBefore(i.value), i.key);
+            # nothing was written
+            assertEq(0, archived(tar).entryCount(), i.key);
+        }
+    }
+
+    growTest() {
+        string dir = newDir();
+        string path = dir + "/log";
+        writeData(path, "line\n");
+        Counter done(1);
+        bool stop = False;
+        background sub () {
+            on_exit done.dec();
+            File f();
+            f.open2(path, O_WRONLY | O_APPEND);
+            string text = strmul("line\n", 200);
+            # at most 10 MB
+            for (int i = 0; !stop && i < 10000; ++i) {
+                f.write(text);
+            }
+        }();
+        # also after an exception: nothing else ends the thread
+        on_exit stop = True;
+        TarFile tar();
+        hash<string, int> seen;
+        for (int i = 0; i < 30; ++i) {
+            tar.addFile("file" + i, path);
+            tar.addPath("path" + i, dir);
+            # what it has when it is opened counts
+            int limit = hstat(path).size + 1000 * (i % 20);
+            TarFile limited(NOTHING, limits("max_total_size", limit));
+            try {
+                limited.addPath("x", dir);
+                ++seen.ok;
+                limited.setLimits(new TarLimits());
+                assertGe(archived(limited).getEntry("x/log").size, limit);
+            } catch (hash<ExceptionInfo> ex) {
+                ++seen{ex.err};
+            }
+        }
+        stop = True;
+        done.waitForZero();
+        tar = new TarFile(tar.toData());
+        assertEq(90, tar.entryCount());
+        assertEq((), (select tar.verify(), !$1.valid));
+        assertEq((), (select keys seen, $1 != "ok" && $1 != "TAR-LIMIT-ERROR"), sprintf("%y", seen));
+        # nothing is lost, as the file only grows
+        int last = 0;
+        foreach hash<TarEntryInfo> info in (tar.entries()) {
+            if (!info.is_directory) {
+                assertGe(last, info.size, info.name);
+                last = info.size;
+            }
+        }
+    }
+
+    replacedTest() {
+        # one of the directories is replaced by a link, or by another directory, while they are read
+        string outside = newDir();
+        mkdir(outside + "/d");
+        writeData(outside + "/d/secret", "outside");
+        writeData(outside + "/d/f", "outside");
+        string dir = newDir();
+        mkdir(dir + "/a");
+        mkdir(dir + "/a/d");
+        writeData(dir + "/a/d/f", "file");
+        foreach bool link in (True, False) {
+            Counter done(1);
+            bool stop = False;
+            background sub () {
+                on_exit done.dec();
+                while (!stop) {
+                    rename(dir + "/a", tmp.path + "/moved");
+                    if (link) {
+                        symlink(outside, dir + "/a");
+                        unlink(dir + "/a");
+                    } else {
+                        rename(outside, dir + "/a");
+                        rename(dir + "/a", outside);
+                    }
+                    rename(tmp.path + "/moved", dir + "/a");
+                }
+            }();
+            # also after an exception: nothing else ends the thread
+            on_exit stop = True;
+            hash<string, int> seen;
+            for (int i = 0; i < 3000; ++i) {
+                TarFile tar();
+                try {
+                    tar.addPath("x", dir);
+                } catch (hash<ExceptionInfo> ex) {
+                    ++seen{ex.err};
+                    continue;
+                }
+                ++seen.ok;
+                hash<auto> all = archived(tar).readAll();
+                if (link && all."x/a/d/secret") {
+                    fail("content of another directory");
+                }
+                # what was in the other directory is taken as a whole or not at all
+                if (exists all."x/a/d/f") {
+                    assertEq(all."x/a/d/secret" ? "outside" : "file", all."x/a/d/f".toString());
+                }
+            }
+            stop = True;
+            done.waitForZero();
+            assertEq((), (select keys seen, $1 != "ok" && $1 != "TAR-ERROR"), sprintf("%y", seen));
+        }
+    }
+
+    movedTest() {
+        # a directory is moved to another place and back: what is beside it there is never added
+        string outside = newDir();
+        string dir = newDir();
+        mkdir(dir + "/d");
+        writeData(dir + "/d/x", "file");
+        list<string> files = map "f" + $1, xrange(0, 6);
+        map writeData(dir + "/" + $1, "file"), files;
+        map writeData(outside + "/" + $1, "outside"), files;
+        Counter done(1);
+        bool stop = False;
+        background sub () {
+            on_exit done.dec();
+            while (!stop) {
+                rename(dir + "/d", outside + "/d");
+                rename(outside + "/d", dir + "/d");
+            }
+        }();
+        # also after an exception: nothing else ends the thread
+        on_exit stop = True;
+        int ok = 0;
+        for (int i = 0; i < 3000; ++i) {
+            TarFile tar();
+            try {
+                tar.addPath("x", dir);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TAR-ERROR", ex.err, ex.desc);
+                continue;
+            }
+            ++ok;
+            assertEq((), (select archived(tar).readAll().iterator(), $1 != binary("file")));
+        }
+        stop = True;
+        done.waitForZero();
+        assertGt(0, ok);
+    }
+
+    actionTest() {
+        string dir = newDir();
+        mkdir(dir + "/d");
+        writeData(dir + "/d/f", strmul("f", 100000));
+        string path = dir + "/a.tar";
+        hash<string, hash<auto>> requests = {
+            "archive/create": {"archive_path": path, "files": (<auto>{"name": "f", "source_path": dir + "/d/f"},)},
+            "archive/add": {"archive_path": path, "files": (<auto>{"name": "f", "source_path": dir + "/d/f"},)},
+            "directory/archive": {"directory_path": dir + "/d", "archive_path": path},
+        };
+        foreach hash<auto> i in (requests.pairIterator()) {
+            foreach int size in (99999, 100000) {
+                {
+                    TarFile tar(path, "w");
+                    tar.add("old", binary("old"));
+                    tar.close();
+                }
+                AbstractDataProvider dp
+                    = DataProvider::getFactoryObjectFromString(sprintf("tar{max_total_size=%d}/%s", size, i.key));
+                string result = "ok";
+                try {
+                    dp.doRequest(i.value);
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.arg.limit ?? ex.err;
+                }
+                assertEq(size == 100000 ? "ok" : "max_total_size", result, i.key);
+                int added = i.key == "directory/archive" ? 2 : 1;
+                assertEq((i.key == "archive/add" ? 1 : 0) + (size == 100000 ? added : 0),
+                    (new TarFile(path)).entryCount(), i.key);
+            }
+        }
+        # the counts and the names
+        symlink("f", dir + "/d/link");
+        AbstractDataProvider dp = DataProvider::getFactoryObjectFromString("tar/directory/archive");
+        hash<auto> rv = dp.doRequest({"directory_path": dir + "/d"});
+        assertEq((3, 2, 1), (rv.entry_count, rv.file_count, rv.directory_count));
+        assertEq(("d/", "d/f", "d/link"), names(new TarFile(rv.archive_data)));
+        rv = dp.doRequest({"directory_path": dir + "/d", "base_name": "", "follow_symlinks": True});
+        assertEq((2, 2, 0), (rv.entry_count, rv.file_count, rv.directory_count));
+        assertEq(("f", "link"), names(new TarFile(rv.archive_data)));
+
+        # files without content
+        list<auto> files = (<auto>{"name": "a", "data": binary()}, <auto>{"name": "b", "text": ""});
+        list<auto> none = (<auto>{"name": "c"},);
+        foreach hash<auto> i in ({
+            "archive/create": {},
+            "archive/add": {"archive_path": path},
+            "data/compress": {},
+        }.pairIterator()) {
+            {
+                TarFile tar(path, "w");
+                tar.close();
+            }
+            dp = DataProvider::getFactoryObjectFromString("tar/" + i.key);
+            rv = dp.doRequest(i.value + {"files": files});
+            TarFile tar = i.key == "archive/add" ? new TarFile(path) : new TarFile(rv.archive_data);
+            assertEq({"a": binary(), "b": binary()}, tar.readAll(), i.key);
+            assertThrows("TAR-ERROR", "'c' has no data", sub () { dp.doRequest(i.value + {"files": none}); });
+        }
+    }
+
+    patternTest() {
+        TarFile tar();
+        map tar.add($1, binary("x")), ("a/b.txt", "a/ä.txt", "c.txt", strmul("a", 200));
+        tar = archived(tar);
+        code<list<string>(string, *string)> matching = list<string> sub (string include, *string exclude) {
+            return sort(tar.extractAll(<TarExtractOptions>{
+                "destination": newDir(),
+                "include": (include,),
+                "exclude": exclude ? (exclude,) : NOTHING,
+            }));
+        };
+        assertEq(("a/b.txt", "a/ä.txt", "c.txt"), matching("*.txt"));
+        assertEq(("c.txt",), matching("*.txt", "a/*"));
+        assertEq(("a/b.txt", "a/ä.txt"), matching("a/?.txt"));
+        assertEq(("a/b.txt",), matching("a/[[:alpha:]].txt", "*ä*"));
+        assertEq((), matching("\\*"));
+        # the time does not grow with the number of stars; the limits are for a comparison that takes much longer
+        date start = now_us();
+        assertEq((), matching(strmul("*a", 60) + "*b"));
+        assertGt((now_us() - start).durationMilliseconds(), 300000);
+        # nor with the length of a set
+        tar = new TarFile();
+        map tar.add(strmul("a", 240) + $1, binary("x")), xrange(10, 1010);
+        tar = archived(tar);
+        string set = strmul("bd", 1500000);
+        start = now_us();
+        assertEq((), matching("*[" + set + "]c"));
+        assertEq(10, matching("*[" + set + "a]1?").size());
+        assertGt((now_us() - start).durationMilliseconds(), 300000);
+    }
+}

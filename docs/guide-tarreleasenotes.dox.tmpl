@@ -5,11 +5,51 @@
     @tableofcontents
 
     @section tar_1_2 tar Module Version 1.2
+    - added limits for what one call can read from an archive: the number of entries, the size of an entry in memory,
+      the memory, the size of all that is unpacked, and how much larger than the archive it can be. A call that
+      reaches a limit ends with \c TAR-LIMIT-ERROR; see @ref tarlimits, @ref Qore::Tar::TarLimits "TarLimits",
+      @ref Qore::Tar::TarFile::setLimits() "TarFile::setLimits()" and
+      @ref Qore::Tar::TarFile::getLimits() "TarFile::getLimits()"
+    - only TAR archives with at most one compression are read; before, files of all other formats that \c libarchive
+      knows were read, too, also with several compressions and with those that need an external program
+    - added @ref Qore::Tar::TarFile::readAll() "TarFile::readAll()", which reads several files in one pass, and
+      @ref Qore::Tar::TarFile::verify() "TarFile::verify()", which checks all entries in one pass
+    - entries with the same name keep their own content: the action \c entry/delete copied the content of the first one
+      to all of them, and \c data/decompress returned it with the information of the last one; the last one is returned
+      now, as when the archive is extracted
+    - files whose names start with <tt>._</tt> are ordinary entries on macOS, too
+    - added @ref Qore::Tar::TarFile::addEntries() "TarFile::addEntries()", which adds the entries of another archive
+    - an extracted file gets its name when it is complete: if an entry cannot be read, an old file of this name stays,
+      and there is no incomplete file. The new file has another name in the same directory until then, which starts
+      with <tt>.qore-tar-</tt>, and it stays there if the process is killed
+    - an archive file that is opened to add entries keeps its content until the new archive is complete, which is a new
+      file in the same directory; it has the permissions of the old one, but not its access list and other hard links
+    - added @ref Qore::Tar::TarFile::addPath() "TarFile::addPath()", which adds a directory with all that is in it; the
+      action \c directory/archive and \c qtar use it
+    - if a call fails while it adds an entry, the archive cannot be used, and
+      @ref Qore::Tar::TarFile::close() "TarFile::close()" and @ref Qore::Tar::TarFile::toData() "TarFile::toData()"
+      raise \c TAR-ERROR; before, the entry was filled with zeros. An archive file that was opened to add entries stays
+      as it was; see @ref tarerrorsguide
+    - @ref Qore::Tar::TarFile::addFile() "TarFile::addFile()" only takes files, and not the archive itself
+    - the options in @ref Qore::Tar::TarAddOptions "TarAddOptions" apply to all methods that add entries; only
+      @ref Qore::Tar::TarFile::add() "TarFile::add()" used them
+    - the limits also count what is added from files
+    - the option \c compression_level in @ref Qore::Tar::TarCreateOptions "TarCreateOptions" is used; it had no effect
+    - an exception of an output stream is raised by the call that writes to the archive; before, this call raised
+      \c TAR-ERROR
+    - the object of a stream is kept as long as the archive uses it
+    - the patterns of \c include and \c exclude are the same on all platforms, and are those of the \c zip module
+    - the actions \c archive/create, \c archive/add and \c data/compress add files without content; they left them out
+    - a @ref Qore::Tar::TarInputStream "TarInputStream" reads the archive on its own, so other calls of the
+      @ref Qore::Tar::TarFile "TarFile" can be made while it is open
+    - all calls that read archives end when their thread is cancelled, also while they skip entries
+    - \c qtar has the option <tt>--limit</tt>
     - an archive that was made in memory or written to a stream with \c zstd compression can be read; compressed
       archives have no zeros behind their data now, as in files
     - @ref Qore::Tar::TarFile::close() "TarFile::close()" and @ref Qore::Tar::TarFile::toData() "TarFile::toData()"
       raise \c TAR-ERROR if the end of the archive cannot be written, for example because the disk is full; before, this
       was not reported
+    - the \c tar module reports its version correctly; it was always \c 1.0.0
 
     @section tar_1_1 tar Module Version 1.1
     - @ref Qore::Tar::TarOutputStream buffers an entry until explicit close() and discards it on destruction

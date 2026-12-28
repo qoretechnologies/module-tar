@@ -75,6 +75,7 @@ public class TarTest inherits QUnit::Test {
         addTestCase("Progress callback tests", \progressCallbackTest());
         addTestCase("Getter method tests", \getterMethodTest());
         addTestCase("Error condition tests", \errorConditionTest());
+        addTestCase("files whose names start with ._", \dotUnderscoreTest());
 
         set_return_value(main());
     }
@@ -411,7 +412,34 @@ public class TarTest inherits QUnit::Test {
             int size1 = hstat(path1).size;
             int size9 = hstat(path9).size;
             assertEq(True, size9 <= size1, "best compression is smaller or equal to fastest");
+
+            # for all constructors and compressions
+            string text = (foldl $1 + $2, (map sprintf("%d %d\n", $1, $1 * 7919 % 1013), xrange(20000)));
+            foreach hash<auto> i in ({"gzip": TAR_CM_GZIP, "xz": TAR_CM_XZ, "zstd": TAR_CM_ZSTD,
+                    "lz4": TAR_CM_LZ4}.pairIterator()) {
+                list<int> sizes = map getSize(i.value, $1, text), (TAR_COMPRESSION_FASTEST, TAR_COMPRESSION_BEST);
+                # which level gives the smaller size depends on the content
+                assertTrue(sizes[0] != sizes[1], i.key);
+            }
         }
+    }
+
+    #! returns the size of an archive with the text, which is the same for a file, in memory and for a stream
+    private int getSize(int method, int level, string text) {
+        hash<TarCreateOptions> opts({"compression_method": method, "compression_level": level});
+        string path = testDir + "/level";
+        BinaryOutputStream output();
+        TarFile memory(opts);
+        list<int> sizes;
+        foreach TarFile tar in (new TarFile(path, "w", opts), new TarFile(output, opts), memory) {
+            tar.add("text", text, NOTHING, <TarAddOptions>{"modified": 2020-01-01Z});
+            tar.close();
+        }
+        sizes = (hstat(path).size, output.getData().size(), memory.toData().size());
+        assertEq(sizes[0], sizes[1]);
+        assertEq(sizes[0], sizes[2]);
+        unlink(path);
+        return sizes[0];
     }
 
     # Test bzip2 compression
@@ -2137,6 +2165,54 @@ public class TarTest inherits QUnit::Test {
     }
 
     # Test name lookup functions
+    # such files are ordinary entries on all platforms
+    dotUnderscoreTest() {
+        dotUnderscoreFiles();
+        # a debug build sets the option of libarchive as it is on macOS, before the module switches it off
+        setenv("QORE_TAR_TEST_MAC_EXT", "1");
+        on_exit unsetenv("QORE_TAR_TEST_MAC_EXT");
+        dotUnderscoreFiles();
+    }
+
+    private dotUnderscoreFiles() {
+        hash<string, string> files = {
+            "._x": "first",
+            "x": "second",
+            "dir/._y": strmul("third", 1000),
+            "dir/y": "fourth",
+            "._last": "fifth",
+        };
+        foreach int format in (TAR_FORMAT_USTAR, TAR_FORMAT_PAX, TAR_FORMAT_GNU) {
+            foreach int method in (TAR_CM_NONE, TAR_CM_GZIP) {
+                string label = get_format_name(format) + " " + get_compression_name(method);
+                TarFile tar(options: <TarCreateOptions>{"format": format, "compression_method": method});
+                map tar.add($1.key, $1.value), files.pairIterator();
+                binary data = tar.toData();
+
+                string path = testDir + "/dot-underscore.tar";
+                {
+                    File f();
+                    f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+                    f.write(data);
+                }
+                foreach TarFile archive in (new TarFile(data), new TarFile(path)) {
+                    assertEq(keys files, (map $1.name, archive.entries()), label);
+                    assertEq((map $1.size(), files.iterator()), (map $1.size, archive.entries()), label);
+                    assertEq(files.size(), archive.entryCount(), label);
+                    map assertEq($1.value, archive.readText($1.key), label + ": " + $1.key), files.pairIterator();
+                    assertEq((map {$1.key: binary($1.value)}, files.pairIterator()), archive.readAll(), label);
+                    assertEq(files.size(), (map $1, archive.verify(), $1.valid).size(), label);
+
+                    string dir = testDir + "/dot-underscore-" + format + method;
+                    archive.extractAll(<TarExtractOptions>{"destination": dir, "overwrite": True});
+                    map assertEq($1.value, File::readTextFile(dir + "/" + $1.key), label + ": " + $1.key),
+                        files.pairIterator();
+                    archive.close();
+                }
+            }
+        }
+    }
+
     nameLookupTest() {
         # Compression method names
         assertEq("none", get_compression_name(TAR_CM_NONE), "CM_NONE -> none");
@@ -2176,8 +2252,10 @@ public class TarTest inherits QUnit::Test {
             TarFile tar(tarPath, "r");
             list<string> extracted = tar.extractAll(
                 <TarExtractOptions>{"destination": extractDir},
-                sub (string name, int current, int total) {
+                # the return value is ignored
+                list<string> sub (string name, int current, int total) {
                     calls += {"name": name, "current": current, "total": total};
+                    return (name,);
                 },
             );
             tar.close();

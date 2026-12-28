@@ -33,6 +33,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires FileLocationHandler
+%requires reflection
 %requires tar
 %requires TarDataProvider
 
@@ -152,6 +153,7 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
             addTestCase("network locations, " + m, sub () { testNetworkLocations(m); });
             addTestCase("location options, " + m, sub () { testLocationOptions(m); });
         }
+        addTestCase("methods of the classes", \testMethods());
         set_return_value(main());
     }
 
@@ -411,6 +413,53 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
         f.open2(archive, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(archive_data);
         f.close();
+    }
+
+    #! each method that uses a file is refused for a caller without files, and the list below has all of them
+    private testMethods() {
+        TarFile host();
+        host.add("a", binary("a"));
+        string none = dir + "/none";
+        # the arguments of a call for each variant with the domain FILESYSTEM
+        hash<string, list<auto>> calls = {
+            "TarFile::constructor, 2": (input, "r"),
+            "TarFile::constructor, 4": (none, "w", <TarCreateOptions>{}, new TarLimits()),
+            "TarFile::addFile, 3": ("x", input, <TarAddOptions>{}),
+            "TarFile::addPath, 4": ("x", input, <TarAddOptions>{}, sub (string name, int current, int total) {}),
+            "TarFile::extract, 2": ("a", <TarExtractOptions>{"destination": none}),
+            "TarFile::extractAll, 1": (<TarExtractOptions>{"destination": none},),
+            "TarFile::extractAll, 2": (<TarExtractOptions>{"destination": none}, sub () {}),
+            "TarFile::extractTo, 2": ("a", none),
+        };
+        hash<string, bool> found;
+        foreach string cls in (("TarFile", "TarLimits", "TarInputStream", "TarOutputStream", "TarEntry")) {
+            foreach AbstractMethod m in (Class::forName("Qore::Tar::" + cls).getMethods()) {
+                foreach AbstractMethodVariant v in (m.getVariants()) {
+                    if (v.getDomain() & DOM_FILESYSTEM) {
+                        found{sprintf("%s::%s, %d", cls, m.getName(), v.numParams())} = True;
+                    }
+                }
+            }
+        }
+        assertEq(sort(keys found), sort(keys calls));
+
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("%modern
+%requires tar
+auto sub call(string cls, string method, *object host, *softlist<auto> args) {
+    if (method == 'constructor') {
+        return create_object_args(cls, args);
+    }
+    return host ? call_object_method_args(host, method, args) : call_static_method_args(cls, method, args);
+}", "restricted");
+        foreach hash<auto> i in (calls.pairIterator()) {
+            (string cls, string method) = i.key.split(",")[0].split("::");
+            bool is_static = inlist(method, ());
+            assertThrows("INVALID-FUNCTION-ACCESS", "FILESYSTEM", sub () {
+                p.callFunction("call", cls, method, is_static ? NOTHING : host, i.value);
+            }, NOTHING, i.key);
+            assertFalse(is_file(none) || is_dir(none), i.key);
+        }
     }
 
     #! returns a Program of the given kind

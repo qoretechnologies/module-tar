@@ -1,6 +1,6 @@
 .\" Copyright (C) 2026 David Nichols
 .\" SPDX-License-Identifier: MIT
-.TH QTAR 1 "November 2026" "Qore tar 1.0.0" "User Commands"
+.TH QTAR 1 "December 2026" "Qore tar 1.2.0" "User Commands"
 .SH NAME
 qtar \- create, inspect and extract archives with Qore
 .SH SYNOPSIS
@@ -51,6 +51,13 @@ Compare an archive with a directory or another archive.
 .TP
 .B \-h, \-\-help
 Show help. After a command, show its specific options.
+.TP
+.BI \-\-limit= name = value
+Set a limit for reading archives, where the value is a number that K, M, G or T
+can follow. Can be given several times. The names are max_entries,
+max_entry_size, max_memory_size, max_total_size and max_ratio. The defaults
+allow 250000 entries and 64G of unpacked data; more than 8G are allowed only if
+they are not more than 200 times as large as the archive.
 .TP
 .B \-V, \-\-version
 Show the version.

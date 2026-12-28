@@ -25,26 +25,25 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Main TAR data provider class
-public class TarDataProvider inherits AbstractDataProvider {
+public class TarDataProvider inherits TarDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "tar",
             "desc": "TAR archive data provider",
             "type": "TarDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_children": True,
             "children_can_support_apis": True,
         };
     }
 
-    private {
-        #! Options passed to constructor
-        *hash<auto> opts;
+    #! Constructor
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    #! Constructor
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     #! Returns the data provider name
@@ -66,17 +65,17 @@ public class TarDataProvider inherits AbstractDataProvider {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         switch (name) {
             case "archive":
-                return new TarArchiveDataProvider(opts);
+                return new TarArchiveDataProvider(limits);
             case "file":
-                return new TarFileDataProvider(opts);
+                return new TarFileDataProvider(limits);
             case "data":
-                return new TarDataDataProvider(opts);
+                return new TarDataDataProvider(limits);
             case "directory":
-                return new TarDirectoryDataProvider(opts);
+                return new TarDirectoryDataProvider(limits);
             case "stream":
-                return new TarStreamDataProvider(opts);
+                return new TarStreamDataProvider(limits);
             case "entry":
-                return new TarEntryDataProvider(opts);
+                return new TarEntryDataProvider(limits);
         }
         return NOTHING;
     }

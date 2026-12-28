@@ -27,12 +27,15 @@
 #ifndef _QORE_TAR_TARINPUTSTREAM_H
 #define _QORE_TAR_TARINPUTSTREAM_H
 
-#include "tar-module.h"
+#include "TarReader.h"
+
+#include <memory>
 
 //! TarInputStream - InputStream implementation for reading tar entries
 class TarInputStream : public InputStream {
 public:
-    DLLLOCAL TarInputStream(struct archive* a, struct archive_entry* entry, ExceptionSink* xsink);
+    //! Creates the object with a reader that is at the entry
+    DLLLOCAL explicit TarInputStream(std::unique_ptr<TarReader> reader);
     DLLLOCAL virtual ~TarInputStream();
 
     DLLLOCAL virtual const char* getName() override { return "TarInputStream"; }
@@ -40,16 +43,28 @@ public:
     DLLLOCAL virtual int64 peek(ExceptionSink* xsink) override;
     DLLLOCAL bool isClosed() { return closed; }
 
+    //! Reads data; the memory grows with what is there
+    /** @param limit the greatest number of bytes
+
+        @return the data, or nullptr at the end or in case of an exception
+    */
+    DLLLOCAL BinaryNode* readData(int64 limit, ExceptionSink* xsink);
+
     DLLLOCAL QoreHashNode* getEntryInfo(ExceptionSink* xsink);
 
 private:
-    struct archive* archive;
-    struct archive_entry* entry;
+    //! only this stream uses it
+    std::unique_ptr<TarReader> reader;
     int64 entry_size;
     int64 bytes_read;
     bool closed;
     int peek_byte;
     bool has_peek;
+    //! true after an error: the position in the entry is not known
+    bool failed = false;
+
+    //! Checks if the stream can be read; returns 0 for OK, -1 for an exception
+    DLLLOCAL int checkOpen(ExceptionSink* xsink) const;
 };
 
 #endif // _QORE_TAR_TARINPUTSTREAM_H
