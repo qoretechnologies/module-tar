@@ -317,6 +317,10 @@ void QoreTarFile::openWrite(ExceptionSink* xsink) {
     }
 
     int r;
+    if (compression_method != TAR_CM_NONE) {
+        // no zeros behind the compressed data, as in files: the library for zstd refuses them
+        archive_write_set_bytes_in_last_block(write_archive, 1);
+    }
     if (in_memory) {
         r = archive_write_open(write_archive, this, nullptr, memory_write_callback, memory_close_callback);
     } else if (output_stream) {

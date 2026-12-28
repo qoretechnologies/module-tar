@@ -53,6 +53,7 @@ public class TarTest inherits QUnit::Test {
         addTestCase("XZ compression tests", \xzCompressionTest());
         addTestCase("Zstd compression tests", \zstdCompressionTest());
         addTestCase("LZ4 compression tests", \lz4CompressionTest());
+        addTestCase("compressed archives in memory and in streams", \compressedDataTest());
         addTestCase("Tar format tests", \tarFormatTest());
         addTestCase("Extraction tests", \extractionTest());
         addTestCase("Extraction filter tests", \extractionFilterTest());
@@ -493,6 +494,25 @@ public class TarTest inherits QUnit::Test {
             string content = readTar.readText("content.txt");
             assertEq(testContent, content, "lz4 content matches after decompression");
             readTar.close();
+        }
+    }
+
+    #! an archive that was made in memory or written to a stream can be read with every compression
+    compressedDataTest() {
+        foreach int method in ((TAR_CM_NONE, TAR_CM_GZIP, TAR_CM_BZIP2, TAR_CM_XZ, TAR_CM_ZSTD, TAR_CM_LZ4)) {
+            hash<TarCreateOptions> opts = <TarCreateOptions>{"compression_method": method};
+            foreach int size in ((1, 100000)) {
+                string label = sprintf("%s, %d", get_compression_name(method), size);
+                binary content = get_random_bytes(size);
+                TarFile tar(opts);
+                tar.add("a", content);
+                assertEq(content, (new TarFile(tar.toData())).read("a"), label + ", memory");
+                BinaryOutputStream os();
+                TarFile out(os, opts);
+                out.add("a", content);
+                out.close();
+                assertEq(content, (new TarFile(os.getData())).read("a"), label + ", stream");
+            }
         }
     }
 
