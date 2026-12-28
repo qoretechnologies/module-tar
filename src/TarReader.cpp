@@ -61,8 +61,8 @@ static int tar_find_filter(const unsigned char* p, size_t size) {
     if (starts("\x04\x22\x4d\x18", 4) || starts("\x02\x21\x4c\x18", 4)) {
         return ARCHIVE_FILTER_LZ4;
     }
-    // lzma has no magic number: a byte with parameters, the size of the dictionary (one or two bits are set), the size of
-    // the data or -1, and the first byte of the data, which is 0
+    // lzma has no magic number: a byte with parameters, the size of the dictionary (one or two bits are set), the size
+    // of the data or -1, and the first byte of the data, which is 0
     if (size > 13 && p[0] < 225 && !p[13] && (size < 262 || memcmp(p + 257, "ustar", 5))) {
         uint32_t dict = p[1] | p[2] << 8 | p[3] << 16 | (uint32_t)p[4] << 24;
         uint32_t rest = dict & (dict - 1);
@@ -75,8 +75,8 @@ static int tar_find_filter(const unsigned char* p, size_t size) {
 }
 
 //! What can be read, for errors
-#define TAR_READABLE "only tar archives with at most one compression can be read: gzip, bzip2, compress, lzma, xz, lzip, " \
-    "zstd or lz4"
+#define TAR_READABLE "only tar archives with at most one compression can be read: gzip, bzip2, compress, lzma, xz, " \
+    "lzip, zstd or lz4"
 
 TarReader::~TarReader() {
     if (archive) {
@@ -448,6 +448,13 @@ int TarReader::openInput(bool can_seek, ExceptionSink* xsink) {
     // tar archives of all kinds, and empty data; other formats can be compressed themselves
     archive_read_support_format_tar(archive);
     archive_read_support_format_empty(archive);
+
+#ifdef DEBUG
+    // the tests set it as it is on macOS
+    if (getenv("QORE_TAR_TEST_MAC_EXT")) {
+        archive_read_set_format_option(archive, "tar", "mac-ext", "1");
+    }
+#endif
 
     // on macOS, libarchive would take a file "._x" as metadata of the next entry; it is an entry like all others.
     // ARCHIVE_FAILED: this version of libarchive doesn't have the option

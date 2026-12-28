@@ -27,41 +27,15 @@
 #ifndef _QORE_TAR_QORETARFILE_H
 #define _QORE_TAR_QORETARFILE_H
 
+#include "GlobPattern.h"
 #include "TarReader.h"
+#include "TarSource.h"
 
 #include <memory>
 #include <string>
 #include <unistd.h>
 #include <unordered_set>
 #include <vector>
-
-//! A file descriptor that is closed with the object
-class TarFd {
-public:
-    DLLLOCAL explicit TarFd(int fd = -1) : fd(fd) {
-    }
-
-    TarFd(const TarFd&) = delete;
-    TarFd& operator=(const TarFd&) = delete;
-
-    DLLLOCAL ~TarFd() {
-        reset();
-    }
-
-    DLLLOCAL int get() const {
-        return fd;
-    }
-
-    //! Closes the descriptor, and takes another one; returns what close() returned
-    DLLLOCAL int reset(int nfd = -1) {
-        int rc = fd >= 0 ? close(fd) : 0;
-        fd = nfd;
-        return rc;
-    }
-
-private:
-    int fd;
-};
 
 class TarNewFile;
 class TarDirectories;
@@ -70,21 +44,22 @@ class TarDirectories;
 class QoreTarFile : public AbstractPrivateData {
 public:
     //! Constructor for file-based archive
-    DLLLOCAL QoreTarFile(const char* path, TarMode mode, int compression_method, int format,
+    DLLLOCAL QoreTarFile(const char* path, TarMode mode, int compression_method, int compression_level, int format,
                          const TarLimitValues& limits, ExceptionSink* xsink);
 
     //! Constructor for in-memory archive (from binary data)
     DLLLOCAL QoreTarFile(const BinaryNode* data, const TarLimitValues& limits, ExceptionSink* xsink);
 
     //! Constructor for new in-memory archive
-    DLLLOCAL QoreTarFile(int compression_method, int format, const TarLimitValues& limits, ExceptionSink* xsink);
+    DLLLOCAL QoreTarFile(int compression_method, int compression_level, int format, const TarLimitValues& limits,
+                         ExceptionSink* xsink);
 
     //! Constructor for stream-based reading
     DLLLOCAL QoreTarFile(InputStream* input, const TarLimitValues& limits, ExceptionSink* xsink);
 
     //! Constructor for stream-based writing
-    DLLLOCAL QoreTarFile(OutputStream* output, int compression_method, int format, const TarLimitValues& limits,
-                         ExceptionSink* xsink);
+    DLLLOCAL QoreTarFile(OutputStream* output, int compression_method, int compression_level, int format,
+                         const TarLimitValues& limits, ExceptionSink* xsink);
 
     //! Destructor
     DLLLOCAL virtual ~QoreTarFile();
@@ -147,6 +122,18 @@ public:
     //! Add file from filesystem
     DLLLOCAL void addFile(const char* name, const char* filepath, const QoreHashNode* opts, ExceptionSink* xsink);
 
+    //! Adds a file, or a directory with all that is in it
+    /** @param name the name of the entry; the names of what is in a directory are below it
+        @param progress called after each entry, or nullptr
+
+        @return the number of entries that were added, or -1 for an exception
+    */
+    DLLLOCAL int64 addPath(const char* name, const char* path, const QoreHashNode* opts,
+                           const ResolvedCallReferenceNode* progress, ExceptionSink* xsink);
+
+    //! Adds a file with the given content; its size is set in the entry
+    DLLLOCAL void addContent(struct archive_entry* entry, const void* data, size_t size, ExceptionSink* xsink);
+
     //! Add directory entry
     DLLLOCAL void addDirectory(const char* name, const QoreHashNode* opts, ExceptionSink* xsink);
 
@@ -194,14 +181,6 @@ public:
     //! Open an output stream for writing an entry
     DLLLOCAL QoreObject* openOutputStream(const char* name, const QoreHashNode* opts, ExceptionSink* xsink);
 
-    //! Get writer handle (for stream classes)
-    DLLLOCAL struct archive* getWriteArchive() const { return write_archive; }
-
-    //! Raises the exception for an error of the write archive
-    /** @param what what has failed
-    */
-    DLLLOCAL void raiseWriteError(const char* what, ExceptionSink* xsink) const;
-
     //! Checks if an archive in memory can have more data; an archive in a file or a stream always can
     /** @param size the size of the data
 
@@ -210,6 +189,9 @@ public:
     DLLLOCAL int checkMemory(size_t size, ExceptionSink* xsink) const;
 
 private:
+    class CodeCall;
+    class WriteGuard;
+
     std::string filepath;
     TarMode mode;
     struct archive* write_archive;
@@ -219,6 +201,11 @@ private:
     bool in_memory;
     bool closed;
 
+    //! True if a call has written only a part of what it adds; nothing more is written then
+    bool incomplete = false;
+    //! What the archive does while it calls Qore code, such as a method of its stream; nullptr if it calls none
+    const char* in_progress = nullptr;
+
     //! True if a file was opened for reading
     bool readable = false;
 
@@ -226,13 +213,21 @@ private:
     std::shared_ptr<TarBuffer> memory_buffer = std::make_shared<TarBuffer>();
     //! The size that the archive in memory would have, if that is more than the limit; nothing more is written then
     int64 memory_needed = 0;
+    //! The exception of the output stream, until raiseWriteError() gives it to the caller
+    mutable ExceptionSink stream_error;
     //! For the pointer and the size of the buffer
     mutable QoreThreadLock buffer_lock;
 
-    //! A file that entries are added to; it is not open while the old entries are copied
-    TarFd append_file;
-    //! What was written before the file was opened
-    TarBuffer append_buffer;
+    //! The file of the archive that is written
+    TarFd file;
+    //! For an archive that entries are added to: the new file until it gets the name of the archive
+    std::unique_ptr<TarNewFile> new_file;
+    //! The real path of this archive
+    std::string target;
+    //! Its owner and mode
+    struct stat old_file = {};
+    //! The files that are never added: the one that is written, and the one that it replaces
+    std::vector<std::pair<dev_t, ino_t>> archives;
 
     //! Limits for each call
     TarLimitValues limits;
@@ -254,6 +249,60 @@ private:
     */
     DLLLOCAL int finishWrite(ExceptionSink* xsink);
 
+    //! Gives the new file the owner, the mode and the name of the archive
+    DLLLOCAL void replaceFile(ExceptionSink* xsink);
+
+    //! Raises the exception for an error of the write archive
+    /** @param what what has failed
+    */
+    DLLLOCAL void raiseWriteError(const char* what, ExceptionSink* xsink) const;
+
+    //! Refuses a call from Qore code that runs in the middle of another one: a closure or a method of the stream
+    /** @return 0 for OK, -1 for an exception
+    */
+    DLLLOCAL int checkProgress(ExceptionSink* xsink) const;
+
+    //! Returns the number of bytes that were written before they are compressed
+    DLLLOCAL int64 getWritten() const {
+        return write_archive ? archive_filter_bytes(write_archive, 0) : 0;
+    }
+
+    //! Returns true if a file is the archive that is written, or the one that it replaces
+    DLLLOCAL bool isArchive(const struct stat& st) const;
+
+    //! Returns the information about a new entry, or nullptr for an exception
+    /** @param type the type, or 0 if it is set later
+        @param perm the permissions, unless there is an option for them
+    */
+    DLLLOCAL static struct archive_entry* newEntry(const char* name, unsigned type, int perm, const QoreHashNode* opts,
+                                                   ExceptionSink* xsink);
+
+    //! Sets the options that are in a TarAddOptions hash
+    DLLLOCAL static void setOptions(struct archive_entry* entry, const QoreHashNode* opts);
+
+    //! Writes an entry
+    /** @param size the size of the data, which is also in the entry
+        @param what what has failed, for messages
+        @param read returns the next block with the given number of bytes at most: sets the pointer, and returns the
+        size, or -1 for an exception
+
+        @return 0 for OK, -1 for an exception
+    */
+    template <class Read>
+    DLLLOCAL int writeEntry(struct archive_entry* entry, int64 size, const char* what, TarCounter& counter,
+                            Read&& read, ExceptionSink* xsink);
+
+    //! Writes an entry with data in memory
+    DLLLOCAL int writeEntry(struct archive_entry* entry, const void* data, size_t size, const char* what,
+                            ExceptionSink* xsink);
+
+    //! Writes an entry with the content of an open file
+    /** @param size the size that the entry has: what is added to the file meanwhile is not read, and it is an error if
+        it gets shorter
+    */
+    DLLLOCAL int writeFile(struct archive_entry* entry, int fd, int64 size, const char* path, TarCounter& counter,
+                           ExceptionSink* xsink);
+
     //! Writes the current entry of an archive to the file system
     /** @param disk the libarchive object that writes it, at the path that is set in the entry
         @param path the path that the entry gets
@@ -269,24 +318,20 @@ private:
     //! Create TarEntryInfo hash from archive_entry
     DLLLOCAL QoreHashNode* createEntryInfo(struct archive_entry* entry, ExceptionSink* xsink) const;
 
-    //! Parse add options
-    DLLLOCAL void parseAddOptions(const QoreHashNode* opts, int& mode, int& uid, int& gid,
-                                  std::string& uname, std::string& gname, int64& modified_time,
-                                  bool& preserve_permissions, bool& dereference_symlinks,
-                                  ExceptionSink* xsink) const;
-
     //! Parse extract options
     DLLLOCAL void parseExtractOptions(const QoreHashNode* opts, std::string& destination,
                                        bool& preserve_permissions, bool& preserve_ownership,
                                        bool& preserve_times, bool& overwrite, bool& create_directories,
-                                       int& strip_count, std::vector<std::string>& include_patterns,
-                                       std::vector<std::string>& exclude_patterns,
+                                       int& strip_count, std::vector<GlobPattern>& include_patterns,
+                                       std::vector<GlobPattern>& exclude_patterns,
                                        ExceptionSink* xsink) const;
 
     //! Check if an entry name matches the include/exclude filter patterns
-    DLLLOCAL static bool matchesFilters(const char* name,
-                                        const std::vector<std::string>& include_patterns,
-                                        const std::vector<std::string>& exclude_patterns);
+    /** @return 1 if it does, 0 if not, -1 for an exception
+    */
+    DLLLOCAL static int matchesFilters(const std::string& name, const std::vector<GlobPattern>& include_patterns,
+                                       const std::vector<GlobPattern>& exclude_patterns, TarCounter& counter,
+                                       ExceptionSink* xsink);
 
     //! Strip N leading path components from a path; returns empty string if too few components
     DLLLOCAL static std::string stripPathComponents(const std::string& path, int count);
@@ -319,9 +364,7 @@ private:
     DLLLOCAL static int64 getInfoSize(const TarReader& reader);
 
     //! Open for writing (file or memory)
-    /** @param append true if the file has entries that are copied first
-    */
-    DLLLOCAL void openWrite(ExceptionSink* xsink, bool append = false);
+    DLLLOCAL void openWrite(ExceptionSink* xsink);
 
     //! Open for appending (reads existing, prepares for writing)
     DLLLOCAL void openAppend(ExceptionSink* xsink);
@@ -334,11 +377,6 @@ private:
     DLLLOCAL int64 copyEntries(TarReader& reader, const std::unordered_set<std::string>* without,
                                ExceptionSink* xsink);
 
-    //! Replaces the content of the archive file with the copied entries
-    /** @return 0 for OK, -1 for an exception
-    */
-    DLLLOCAL int replaceContent(ExceptionSink* xsink);
-
     //! Setup compression filter for writing
     DLLLOCAL void setupCompressionFilter(ExceptionSink* xsink);
 
@@ -347,7 +385,7 @@ private:
     static la_ssize_t memory_write_callback(struct archive*, void* client_data, const void* buffer, size_t length);
 
     //! libarchive callbacks for stream operations
-    static la_ssize_t append_write_callback(struct archive*, void* client_data, const void* buffer, size_t length);
+    static la_ssize_t file_write_callback(struct archive*, void* client_data, const void* buffer, size_t length);
     static la_ssize_t stream_write_callback(struct archive*, void* client_data, const void* buffer, size_t length);
     static int stream_close_callback(struct archive*, void* client_data);
 };

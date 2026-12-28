@@ -104,12 +104,14 @@ public class TarCreateArchiveDataProvider inherits TarDataProviderBase {
         if (req.files) {
             foreach hash<auto> file in (req.files) {
                 string name = file.name;
-                if (file.data) {
+                if (exists file.data) {
                     tar.add(name, file.data);
-                } else if (file.text) {
+                } else if (exists file.text) {
                     tar.add(name, file.text);
                 } else if (file.source_path) {
                     tar.addFile(name, file.source_path);
+                } else {
+                    throw "TAR-ERROR", sprintf("the file '%s' has no data, text or source path", name);
                 }
                 entry_count++;
             }

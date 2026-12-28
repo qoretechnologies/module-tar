@@ -85,6 +85,7 @@ hardlink -t -O %{buildroot}%{_docdir}/%{name}-doc
 %check
 %if %{with tests}
 . %{_rpmconfigdir}/qore/module-env.sh
+python3 -B -W error -m unittest discover -s test -p test_glob_pattern.py -v
 for test in test/*.qtest; do
   timeout 180 /usr/bin/qore -b --enable-debug \
     -l "$PWD/build/tar-api-$(/usr/bin/qore --latest-module-api).qmod" \

@@ -32,6 +32,12 @@
 #include "QC_TarInputStream.h"
 #include "QC_TarOutputStream.h"
 
+// returns an option for a new archive, or -1 if it is not given
+static int getCreateOption(const QoreHashNode* options, const char* name) {
+    QoreValue v = options ? options->getKeyValue(name) : QoreValue();
+    return v.isNothing() ? -1 : static_cast<int>(v.getAsBigInt());
+}
+
 /** @defgroup tar_compression_methods Tar Compression Methods
     These constants define the compression methods available for TAR archives.
 */
@@ -146,7 +152,9 @@ hashdecl Qore::Tar::TarEntryInfo {
 }
 
 //! Options for adding entries to a TAR archive
-/** @since %tar 1.0
+/** The options for the information of an entry apply to all methods that add entries.
+
+    @since %tar 1.0
 */
 hashdecl Qore::Tar::TarAddOptions {
     //! Override file permissions
@@ -168,9 +176,11 @@ hashdecl Qore::Tar::TarAddOptions {
     *date modified;
 
     //! Preserve original permissions (default: True)
+    /** If False, files get \c 0644, and directories \c 0755.
+    */
     *bool preserve_permissions;
 
-    //! Follow symlinks instead of storing them
+    //! Follow symlinks instead of storing them (default: False); only for @ref TarFile::addPath()
     *bool dereference_symlinks;
 }
 
@@ -242,7 +252,7 @@ hashdecl Qore::Tar::TarCreateOptions {
     //! Default compression method
     *int compression_method;
 
-    //! Default compression level
+    //! The compression level from 1 (fastest) to 9 (smallest); the default of the compression is used for other values
     *int compression_level;
 
     //! TAR format to use
@@ -287,7 +297,7 @@ tar.close();
 
     @since %tar 1.0
 */
-qclass TarFile [arg=QoreTarFile* tf; ns=Qore::Tar];
+qclass TarFile [arg=QoreTarFile* tf; ns=Qore::Tar; internal_members=*InputStream input_stream,*OutputStream output_stream];
 
 //! Creates a TarFile object for reading, writing, or appending to an archive
 /** @param path the path to the TAR archive file
@@ -295,7 +305,13 @@ qclass TarFile [arg=QoreTarFile* tf; ns=Qore::Tar];
 
     @throw TAR-ERROR error opening the archive
     @throw TAR-LIMIT-ERROR a limit is reached when an archive is opened for append, which copies its entries; see
-        @ref tarlimits. The archive stays as it is then
+        @ref tarlimits
+
+    @note To add entries to an archive, all of it is copied to a new file next to it, which replaces it when this object
+    is closed. So the directory must allow files to be made in it, and the access list and other hard links of the old
+    file are not kept; its permissions are, and so are its owner and its group if the user may set them. The archive
+    stays as it is if any call fails. The name of the new file starts with <tt>.qore-tar-</tt>, and it stays there if
+    the process is killed
 
     @note Compression is auto-detected from the filename extension (e.g., .tar.gz, .tar.bz2, .tar.xz)
 */
@@ -312,7 +328,7 @@ TarFile::constructor(string path, string mode = "r") [dom=FILESYSTEM] {
         return;
     }
 
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, -1, -1, TarLimitValues(), xsink), xsink);
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, -1, -1, -1, TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -327,7 +343,13 @@ TarFile::constructor(string path, string mode = "r") [dom=FILESYSTEM] {
 
     @throw TAR-ERROR error opening the archive
     @throw TAR-LIMIT-ERROR a limit is reached when an archive is opened for append, which copies its entries; see
-        @ref tarlimits. The archive stays as it is then
+        @ref tarlimits
+
+    @note To add entries to an archive, all of it is copied to a new file next to it, which replaces it when this object
+    is closed. So the directory must allow files to be made in it, and the access list and other hard links of the old
+    file are not kept; its permissions are, and so are its owner and its group if the user may set them. The archive
+    stays as it is if any call fails. The name of the new file starts with <tt>.qore-tar-</tt>, and it stays there if
+    the process is killed
 */
 TarFile::constructor(string path, string mode, *hash<TarCreateOptions> options,
         *TarLimits[QoreTarLimits] limits) [dom=FILESYSTEM] {
@@ -343,20 +365,10 @@ TarFile::constructor(string path, string mode, *hash<TarCreateOptions> options,
         return;
     }
 
-    int cm = -1;
-    int fmt = -1;
-    if (options) {
-        QoreValue v = options->getKeyValue("compression_method");
-        if (!v.isNothing()) {
-            cm = (int)v.getAsBigInt();
-        }
-        v = options->getKeyValue("format");
-        if (!v.isNothing()) {
-            fmt = (int)v.getAsBigInt();
-        }
-    }
-
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, cm, fmt,
+    int cm = getCreateOption(options, "compression_method");
+    int level = getCreateOption(options, "compression_level");
+    int fmt = getCreateOption(options, "format");
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, cm, level, fmt,
         limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
@@ -385,20 +397,11 @@ TarFile::constructor(binary data, *TarLimits[QoreTarLimits] limits) [flags=NAMED
     @param limits the limits for @ref toData(); the defaults are used if they are not given
 */
 TarFile::constructor(*hash<TarCreateOptions> options, *TarLimits[QoreTarLimits] limits) [flags=NAMED_ARGS] {
-    int cm = -1;
-    int fmt = -1;
-    if (options) {
-        QoreValue v = options->getKeyValue("compression_method");
-        if (!v.isNothing()) {
-            cm = (int)v.getAsBigInt();
-        }
-        v = options->getKeyValue("format");
-        if (!v.isNothing()) {
-            fmt = (int)v.getAsBigInt();
-        }
-    }
-
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(cm, fmt, limits ? limits->values : TarLimitValues(), xsink), xsink);
+    int cm = getCreateOption(options, "compression_method");
+    int level = getCreateOption(options, "compression_level");
+    int fmt = getCreateOption(options, "format");
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(cm, level, fmt,
+        limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -411,7 +414,8 @@ TarFile::constructor(*hash<TarCreateOptions> options, *TarLimits[QoreTarLimits] 
 
     @throw TAR-ERROR error reading the archive
 
-    @note The input stream must remain valid for the lifetime of the TarFile object.
+    @note The archive keeps the object of the stream.  The methods of the stream cannot use the archive while it
+    calls them: such a call raises \c TAR-ERROR.
     Compression is auto-detected from the stream data.
 
     @warning The first call that reads the archive reads the entire stream into memory, since streams are not seekable;
@@ -421,6 +425,11 @@ TarFile::constructor(*hash<TarCreateOptions> options, *TarLimits[QoreTarLimits] 
     @since %tar 1.0
 */
 TarFile::constructor(Qore::InputStream[InputStream] input, *TarLimits[QoreTarLimits] limits) [flags=NAMED_ARGS] {
+    // the member keeps the object of the stream, which the private data does not do for a class written in Qore, and
+    // the garbage collector can follow it
+    if (self->setMemberValue("input_stream", QC_TARFILE, obj_input->refSelf(), xsink)) {
+        return;
+    }
     ReferenceHolder<QoreTarFile> holder(new QoreTarFile(*input, limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
@@ -435,27 +444,22 @@ TarFile::constructor(Qore::InputStream[InputStream] input, *TarLimits[QoreTarLim
 
     @throw TAR-ERROR error opening the archive for writing
 
-    @note The output stream must remain valid for the lifetime of the TarFile object.
+    @note The archive keeps the object of the stream.  The methods of the stream cannot use the archive while it
+    calls them: such a call raises \c TAR-ERROR.
 
     @since %tar 1.0
 */
 TarFile::constructor(Qore::OutputStream[OutputStream] output, *hash<TarCreateOptions> options)
         [flags=NAMED_ARGS] {
-    int cm = -1;
-    int fmt = -1;
-    if (options) {
-        QoreValue v = options->getKeyValue("compression_method");
-        if (!v.isNothing()) {
-            cm = (int)v.getAsBigInt();
-        }
-        v = options->getKeyValue("format");
-        if (!v.isNothing()) {
-            fmt = (int)v.getAsBigInt();
-        }
+    int cm = getCreateOption(options, "compression_method");
+    int level = getCreateOption(options, "compression_level");
+    int fmt = getCreateOption(options, "format");
+    // see the constructor for input streams
+    if (self->setMemberValue("output_stream", QC_TARFILE, obj_output->refSelf(), xsink)) {
+        return;
     }
-
     ReferenceHolder<QoreTarFile> holder(new QoreTarFile(*output,
-        cm >= 0 ? cm : TAR_CM_NONE, fmt >= 0 ? fmt : TAR_FORMAT_PAX, TarLimitValues(), xsink), xsink);
+        cm >= 0 ? cm : TAR_CM_NONE, level, fmt >= 0 ? fmt : TAR_FORMAT_PAX, TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -471,7 +475,8 @@ TarFile::destructor() {
 }
 
 //! Closes the archive
-/** @throw TAR-ERROR error closing the archive
+/** @throw TAR-ERROR error closing the archive, or it is not complete, as an earlier call failed while it added to it;
+        see @ref tarerrorsguide
 */
 nothing TarFile::close() {
     tf->close(xsink);
@@ -685,11 +690,18 @@ nothing TarFile::add(string name, string text, *string encoding, *hash<TarAddOpt
 }
 
 //! Adds a file from the filesystem to the archive
-/** @param archive_name the name for the entry in the archive
+/** A link is followed; anything else but a file is refused, and so is the archive itself.
+
+    The entry has the size that the file has when it is opened: what is added to the file meanwhile is not read, and it
+    is an error if the file gets shorter. If the call fails or is cancelled after it has begun with the entry, the
+    archive cannot be used; see @ref tarerrorsguide. The content counts for \c max_total_size; see @ref tarlimits.
+
+    @param archive_name the name for the entry in the archive
     @param source_path the path to the source file on disk
     @param options optional @ref TarAddOptions for metadata settings
 
     @throw TAR-ERROR error adding file or archive not open for writing
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 nothing TarFile::addFile(string archive_name, string source_path, *hash<TarAddOptions> options)
         [dom=FILESYSTEM;flags=NAMED_ARGS] {
@@ -699,6 +711,51 @@ nothing TarFile::addFile(string archive_name, string source_path, *hash<TarAddOp
         return QoreValue();
     }
     tf->addFile(entry_name->c_str(), source_path->c_str(), options, xsink);
+}
+
+//! Adds a file, or a directory with all that is in it, to the archive
+/** Symbolic links in the directory are added as links; with the option \c dereference_symlinks, they are followed, and
+    each directory is only added once. \a source_path itself is always followed. Pipes, sockets, devices and the archive
+    itself are left out.
+
+    All files and directories are found, checked and counted before the first one is added: if the policy of a sandboxed
+    program denies one of them, or if a limit is reached, an exception is raised. The policy is asked again when each of
+    them is opened, and it is an error if one was replaced or moved since then.
+
+    Each entry has the size that the file has when it is opened: what is added to the file meanwhile is not read, and
+    it is an error if the file gets shorter. If the call fails or is cancelled after it has added something, the archive
+    cannot be used; see @ref tarerrorsguide.
+
+    What is found counts for \c max_entries, the paths for \c max_memory_size, and the content for \c max_total_size;
+    see @ref tarlimits.
+
+    @param archive_name the name of the entry for \a source_path; what is in a directory gets names below it. If this is
+        an empty string, a directory has no entry itself
+    @param source_path the path to the file or directory
+    @param options optional @ref TarAddOptions for all entries
+    @param progress a closure that is called after each entry was added, with the name of the entry (string), the number
+        of entries so far (int) and the number of all entries (int). It cannot change or close the archive
+
+    @return the number of entries that were added
+
+    @throw TAR-ERROR error adding the path, or archive not open for writing
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
+
+    @par Example:
+    @code{.py}
+tar.addPath("project", "/home/user/project");
+    @endcode
+
+    @since %tar 1.2
+*/
+int TarFile::addPath(string archive_name, string source_path, *hash<TarAddOptions> options, *code progress)
+        [dom=FILESYSTEM;flags=NAMED_ARGS] {
+    // entry names are stored and compared in UTF-8
+    TempEncodingHelper entry_name(archive_name, QCS_UTF8, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return tf->addPath(entry_name->c_str(), source_path->c_str(), options, progress, xsink);
 }
 
 //! Adds a directory entry to the archive

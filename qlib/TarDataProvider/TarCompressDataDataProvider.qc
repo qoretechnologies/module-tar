@@ -82,10 +82,12 @@ public class TarCompressDataDataProvider inherits TarDataProviderBase {
         if (req.files) {
             foreach hash<auto> file in (req.files) {
                 string name = file.name;
-                if (file.data) {
+                if (exists file.data) {
                     tar.add(name, file.data);
-                } else if (file.text) {
+                } else if (exists file.text) {
                     tar.add(name, file.text);
+                } else {
+                    throw "TAR-ERROR", sprintf("the file '%s' has no data or text", name);
                 }
                 entry_count++;
             }

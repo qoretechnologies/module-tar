@@ -36,6 +36,9 @@ make install
 # Verify Doxygen input validation (qore#9304)
 python3 -I "${MODULE_SRC_DIR}/test/test_check_dox_inputs.py" -v
 
+# Compare the patterns for names with those of the C library
+python3 -B -W error "${MODULE_SRC_DIR}/test/test_glob_pattern.py" -v
+
 # Verify that source-owned provider presentation catalogs match this checkout.
 ${MODULE_SRC_DIR}/test/docker_test/check-i18n.sh
 

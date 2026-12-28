@@ -412,7 +412,34 @@ public class TarTest inherits QUnit::Test {
             int size1 = hstat(path1).size;
             int size9 = hstat(path9).size;
             assertEq(True, size9 <= size1, "best compression is smaller or equal to fastest");
+
+            # for all constructors and compressions
+            string text = (foldl $1 + $2, (map sprintf("%d %d\n", $1, $1 * 7919 % 1013), xrange(20000)));
+            foreach hash<auto> i in ({"gzip": TAR_CM_GZIP, "xz": TAR_CM_XZ, "zstd": TAR_CM_ZSTD,
+                    "lz4": TAR_CM_LZ4}.pairIterator()) {
+                list<int> sizes = map getSize(i.value, $1, text), (TAR_COMPRESSION_FASTEST, TAR_COMPRESSION_BEST);
+                # which level gives the smaller size depends on the content
+                assertTrue(sizes[0] != sizes[1], i.key);
+            }
         }
+    }
+
+    #! returns the size of an archive with the text, which is the same for a file, in memory and for a stream
+    private int getSize(int method, int level, string text) {
+        hash<TarCreateOptions> opts({"compression_method": method, "compression_level": level});
+        string path = testDir + "/level";
+        BinaryOutputStream output();
+        TarFile memory(opts);
+        list<int> sizes;
+        foreach TarFile tar in (new TarFile(path, "w", opts), new TarFile(output, opts), memory) {
+            tar.add("text", text, NOTHING, <TarAddOptions>{"modified": 2020-01-01Z});
+            tar.close();
+        }
+        sizes = (hstat(path).size, output.getData().size(), memory.toData().size());
+        assertEq(sizes[0], sizes[1]);
+        assertEq(sizes[0], sizes[2]);
+        unlink(path);
+        return sizes[0];
     }
 
     # Test bzip2 compression
@@ -2140,6 +2167,14 @@ public class TarTest inherits QUnit::Test {
     # Test name lookup functions
     # such files are ordinary entries on all platforms
     dotUnderscoreTest() {
+        dotUnderscoreFiles();
+        # a debug build sets the option of libarchive as it is on macOS, before the module switches it off
+        setenv("QORE_TAR_TEST_MAC_EXT", "1");
+        on_exit unsetenv("QORE_TAR_TEST_MAC_EXT");
+        dotUnderscoreFiles();
+    }
+
+    private dotUnderscoreFiles() {
         hash<string, string> files = {
             "._x": "first",
             "x": "second",

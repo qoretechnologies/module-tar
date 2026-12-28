@@ -74,8 +74,6 @@ public class TarArchiveDirectoryDataProvider inherits TarDataProviderBase {
             throw "TAR-ERROR", sprintf("directory does not exist: %y", directory_path);
         }
 
-        bool follow_symlinks = req.follow_symlinks ?? False;
-
         # Set up create options
         *hash<TarCreateOptions> create_opts;
         if (req.compression) {
@@ -94,61 +92,19 @@ public class TarArchiveDirectoryDataProvider inherits TarDataProviderBase {
             tar = new TarFile(create_opts, limits);
         }
 
-        # Track counts and visited directories for symlink loop protection
         int file_count = 0;
         int dir_count = 0;
-        hash<string, bool> visited;
 
-        # Determine the archive prefix (base directory name or empty)
-        string base_name = req.base_name ?? basename(directory_path);
-
-        # Recursive walker
-        code<nothing(string, string)> walk_dir = sub(string fs_path, string archive_prefix) {
-            string canonical = realpath(fs_path);
-            if (visited{canonical}) {
-                return;
-            }
-            visited{canonical} = True;
-
-            # Add directory entry
-            string dir_entry = archive_prefix;
-            if (!dir_entry.endsWith("/")) {
-                dir_entry += "/";
-            }
-            tar.addDirectory(dir_entry);
-            ++dir_count;
-
-            Dir d();
-            d.chdir(fs_path);
-
-            # Process files
-            foreach string name in (d.listFiles()) {
-                string full_path = fs_path + "/" + name;
-                string archive_name = archive_prefix + "/" + name;
-
-                if (is_link(full_path) && !follow_symlinks) {
-                    tar.addSymlink(archive_name, readlink(full_path));
-                } else {
-                    tar.addFile(archive_name, full_path);
-                }
+        # without a name for the directory, its content is at the top of the archive
+        tar.addPath(req.base_name ?? basename(directory_path), directory_path, <TarAddOptions>{
+            "dereference_symlinks": req.follow_symlinks ?? False,
+        }, sub (string name, int current, int total) {
+            if (name.endsWith("/")) {
+                ++dir_count;
+            } else {
                 ++file_count;
             }
-
-            # Recurse into subdirectories
-            foreach string name in (d.listDirs()) {
-                string full_path = fs_path + "/" + name;
-                string archive_name = archive_prefix + "/" + name;
-
-                if (is_link(full_path) && !follow_symlinks) {
-                    tar.addSymlink(archive_name, readlink(full_path));
-                    ++file_count;
-                } else {
-                    walk_dir(full_path, archive_name);
-                }
-            }
-        };
-
-        walk_dir(directory_path, base_name);
+        });
 
         int entry_count = file_count + dir_count;
 

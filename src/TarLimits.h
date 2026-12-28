@@ -1,5 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file TarLimits.h limits for what is read from archives */
+/** @file TarLimits.h limits for what one call reads and adds */
 /*
     Qore tar module
 
@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-//! What one call can read from an archive; the text of each value is in Qore::Tar::TarLimitOptions
+//! What one call can read from an archive or add to it; the text of each value is in Qore::Tar::TarLimitOptions
 struct TarLimitValues {
     int64 max_entries = 250000;
     int64 max_entry_size = 1024LL * 1024 * 1024;
@@ -88,6 +88,9 @@ public:
 
     //! Counts an entry
     DLLLOCAL int addEntry(ExceptionSink* xsink);
+
+    //! Counts a path that is added to an archive, and keeps it until the end of the call
+    DLLLOCAL int addPath(const std::string& path, ExceptionSink* xsink);
 
     //! Counts directories that will be made for the path of an entry
     /** @param count their number

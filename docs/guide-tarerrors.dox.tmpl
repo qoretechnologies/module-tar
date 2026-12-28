@@ -21,7 +21,13 @@ try {
     an entry whose name cannot be read.  An archive is never silently treated as ending at such an entry, so
     a listing or an extraction is either complete or fails.
 
-    A call that reaches a limit for reading archives raises \c "TAR-LIMIT-ERROR"; see @ref tarlimits.
+    What was written to an archive cannot be taken back. So if a call fails or is cancelled after it has begun to add
+    something, the archive is not complete: nothing more can be added, and each later call raises \c "TAR-ERROR", also
+    @ref Qore::Tar::TarFile::close() "TarFile::close()" and @ref Qore::Tar::TarFile::toData() "TarFile::toData()". A new
+    archive file is not complete then. An archive file that was opened to add entries stays as it was. A call that is
+    refused before it writes anything, for example because a file does not exist, changes nothing.
+
+    A call that reaches a limit raises \c "TAR-LIMIT-ERROR"; see @ref tarlimits.
 
     Path traversal attacks are detected and rejected with \c "TAR-SECURITY-ERROR":
 

@@ -30,6 +30,7 @@
 
 %requires QUnit
 %requires Util
+%requires tar
 
 %exec-class QtarCliTest
 
@@ -228,6 +229,60 @@ public class QtarCliTest inherits QUnit::Test {
         assertEq(0, r.rc, "add: list exits 0");
         assertEq(True, r.output.find("readme.md") >= 0, "add: original file present");
         assertEq(True, r.output.find("main.txt") >= 0, "add: added file present");
+
+        # directories, with the progress
+        string dir = testDir + "/add_dir";
+        mkdir(dir);
+        mkdir(dir + "/sub");
+        writeFile(dir + "/sub/f", "text");
+        symlink("sub", dir + "/link");
+        mkdir(testDir + "/add_links");
+        symlink("../add_dir/sub/f", testDir + "/add_links/f");
+        foreach string command in ("create", "add") {
+            archive = testDir + "/add_dir_" + command + ".tar";
+            r = run(sprintf("%s -v %s -C %s add_dir", command, archive, testDir));
+            assertEq(0, r.rc, command);
+            assertRegex("\\[1/4\\] add_dir/", r.output, command);
+            assertRegex("\\[4/4\\] ", r.output, command);
+            assertRegex("4 entries", r.output, command);
+            assertEq(("add_dir/", "add_dir/link", "add_dir/sub/", "add_dir/sub/f"),
+                sort(map $1.name, (new TarFile(archive)).entries()), command);
+            # links on the command line, and those that are followed
+            unlink(archive);
+            symlink("add_dir/sub/f", testDir + "/file_link");
+            symlink("add_dir/sub", testDir + "/dir_link");
+            on_exit { unlink(testDir + "/file_link"); unlink(testDir + "/dir_link"); }
+            r = run(sprintf("%s -v %s -C %s file_link dir_link", command, archive, testDir));
+            assertEq({"file_link": "symlink", "dir_link/": "directory", "dir_link/f": "file"},
+                (map {$1.name: $1.type}, (new TarFile(archive)).entries()), command);
+            unlink(archive);
+            r = run(sprintf("%s -L %s -C %s file_link add_dir/link", command, archive, testDir));
+            assertEq({"file_link": "file", "add_dir/link/": "directory", "add_dir/link/f": "file"},
+                (map {$1.name: $1.type}, (new TarFile(archive)).entries()), command);
+            # links below the directory
+            foreach hash<auto> i in ({"": "symlink", "-L": "file"}.pairIterator()) {
+                unlink(archive);
+                r = run(sprintf("%s %s %s -C %s add_links", command, i.key, archive, testDir));
+                assertEq({"add_links/": "directory", "add_links/f": i.value},
+                    (map {$1.name: $1.type}, (new TarFile(archive)).entries()), command);
+            }
+            # the archive itself is left out
+            unlink(archive);
+            r = run(sprintf("%s %s -C %s %s readme.md", command, archive, testDir, basename(archive)));
+            assertEq((0, True), (r.rc, r.output.find("is left out") >= 0), command);
+            assertEq(("readme.md",), (map $1.name, (new TarFile(archive)).entries()), command);
+            # a limit
+            r = run(sprintf("%s --limit=max_entries=1 %s -C %s add_dir", command, archive, testDir));
+            assertEq((1, True), (r.rc, r.output.find("TAR-LIMIT-ERROR") >= 0), command);
+            r = run(sprintf("%s %s -C %s none", command, archive, testDir));
+            assertEq((1, True), (r.rc, r.output.find("failed to add path") >= 0), command);
+        }
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        f.write(text);
     }
 
     infoTest() {

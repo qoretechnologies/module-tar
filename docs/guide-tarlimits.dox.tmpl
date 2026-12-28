@@ -5,13 +5,14 @@
     @tableofcontents
 
     An archive can be much smaller than its content. So each call
-    that reads an archive counts what it reads, and ends with \c TAR-LIMIT-ERROR when a limit is reached.
+    that reads an archive counts what it reads, and ends with \c TAR-LIMIT-ERROR when a limit is reached. So does each
+    call that adds files and directories to an archive.
 
     |!Option|!Default|!What is counted
-    |\c max_entries|250000|the entries of an archive, and the directories that are made for their paths
+    |\c max_entries|250000|the entries of an archive, and the directories that are made for their paths; the files and directories that are added
     |\c max_entry_size|1 GiB|the content of one entry that is returned in memory
-    |\c max_memory_size|1 GiB|the content that a call returns in memory, and the names and other information of all entries that it returns or needs; also the size of a new archive in memory
-    |\c max_total_size|64 GiB|all data that a call unpacks
+    |\c max_memory_size|1 GiB|the content that a call returns in memory, and the names and other information of all entries that it returns or needs; the paths of what is added; also the size of a new archive in memory
+    |\c max_total_size|64 GiB|all data that a call unpacks, or reads from files to add it
     |\c max_ratio|200|how many times larger than the whole archive the unpacked data can be; compared only when a call has unpacked more than 8 GiB, so it ends nothing below that
 
     The headers of one entry, with its long names, its attributes and its map of a sparse file, can have 16 MiB; larger
@@ -60,8 +61,10 @@ tar.extractAll(<TarExtractOptions>{"destination": "/dest"});
     - An archive that is read from a stream is kept in memory; its size counts for \c max_memory_size.
     - A new archive in memory is counted while entries are added to it. When it reaches \c max_memory_size, it is not
       complete and cannot be used.
-    - To add entries to an archive file, its old entries are copied in memory when it is opened; the copy counts for
-      \c max_memory_size, too.
+    - To add entries to an archive file, its old entries are copied to a new file when it is opened, which counts as
+      each other call that reads the archive.
+    - @ref Qore::Tar::TarFile::addPath() "TarFile::addPath()" and @ref Qore::Tar::TarFile::addFile()
+      "TarFile::addFile()" count before they add anything.
     - The image of a disk that is nearly empty can be compressed to less than a thousandth of its size. It needs a
       higher \c max_ratio if it is larger than 8 GiB.
     - The size of an archive that is read from a pipe is not known; the unpacked data is compared with what was read.
@@ -80,8 +83,7 @@ tar.extractAll(<TarExtractOptions>{"destination": "/dest"});
     - \c written: the paths of the files, directories and links that the call has made; they stay there. The file of
       the entry that reached the limit is not there, and an old file of its name stays as it was.
 
-    An archive file that was opened to add entries stays as it is if the limit is reached. When all of its entries were
-    copied, its content is replaced; if the disk is full then, the file is not complete.
+    An archive file that was opened to add entries stays as it is if a call fails; see @ref tarerrorsguide.
 
     @code{.py}
 try {

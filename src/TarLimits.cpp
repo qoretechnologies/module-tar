@@ -132,11 +132,22 @@ int TarCounter::addEntry(ExceptionSink* xsink) {
 
 int TarCounter::addDirectories(int64 count, int64 size, const char* entry, ExceptionSink* xsink) {
     if (count > limits.max_entries - entries) {
-        return raise("max_entries", limits.max_entries, entry, "the call makes too many entries and directories", xsink);
+        return raise("max_entries", limits.max_entries, entry,
+            "the call makes too many entries and directories", xsink);
     }
     entries += count;
     // each path is kept twice
     return addMemory(count * ItemSize + 2 * size, entry, xsink);
+}
+
+int TarCounter::addPath(const std::string& path, ExceptionSink* xsink) {
+    if (++entries > limits.max_entries) {
+        return raise("max_entries", limits.max_entries, path.c_str(), "the call adds too many files and directories",
+            xsink);
+    }
+    // the path is in a list, and its name in another string
+    return addMemory(ItemSize + 2 * (int64)path.size(), path.c_str(), xsink) || checkCancel(CheckSize / 100, xsink)
+        ? -1 : 0;
 }
 
 int TarCounter::checkMemory(int64 size, ExceptionSink* xsink) const {

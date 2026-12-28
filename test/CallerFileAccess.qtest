@@ -425,6 +425,7 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
             "TarFile::constructor, 2": (input, "r"),
             "TarFile::constructor, 4": (none, "w", <TarCreateOptions>{}, new TarLimits()),
             "TarFile::addFile, 3": ("x", input, <TarAddOptions>{}),
+            "TarFile::addPath, 4": ("x", input, <TarAddOptions>{}, sub (string name, int current, int total) {}),
             "TarFile::extract, 2": ("a", <TarExtractOptions>{"destination": none}),
             "TarFile::extractAll, 1": (<TarExtractOptions>{"destination": none},),
             "TarFile::extractAll, 2": (<TarExtractOptions>{"destination": none}, sub () {}),

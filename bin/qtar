@@ -66,6 +66,7 @@ class QTarApp {
         };
 
         const CreateOpts = {
+            "limit": "limit=s@",
             "gzip": "z,gzip",
             "bzip2": "j,bzip2",
             "xz": "J,xz",
@@ -133,7 +134,7 @@ class QTarApp {
     private {
         TerminalColor tc();
 
-        #! The limits for reading archives; set by parseOpts()
+        #! The limits for each archive; set by parseOpts()
         *TarLimits limits;
     }
 
@@ -194,14 +195,14 @@ class QTarApp {
         }
     }
 
-    # Parses the options of a command that reads an archive
+    # Parses the options of a command
     private hash<auto> parseOpts(hash<auto> opts) {
         hash<auto> rv = (new GetOpt(opts)).parse3(\ARGV);
         limits = getLimits(cast<*softlist<string>>(rv.limit));
         return rv;
     }
 
-    # Returns the limits for reading archives from values such as "max_total_size=100G"
+    # Returns the limits for an archive from values such as "max_total_size=100G"
     private *TarLimits getLimits(*softlist<string> args) {
         if (!args) {
             return;
@@ -222,7 +223,7 @@ class QTarApp {
 
     # --- Create command ---
     private cmdCreate() {
-        hash<auto> opts = (new GetOpt(CreateOpts)).parse3(\ARGV);
+        hash<auto> opts = parseOpts(CreateOpts);
         if (opts.help) {
             usageCreate();
             return;
@@ -246,49 +247,8 @@ class QTarApp {
             create_opts.compression_level = opts.level;
         }
 
-        TarFile tar(archive_path, "w", create_opts);
-        int count = 0;
-
-        *string base_dir = opts.directory;
-        bool verbose = opts.verbose ?? False;
-
-        # Pre-scan for total count if verbose (enables [N/Total] progress)
-        int total = -1;
-        if (verbose) {
-            total = 0;
-            foreach string path in (ARGV) {
-                string full_path = base_dir ? base_dir + "/" + path : path;
-                if (is_dir(full_path)) {
-                    total += countEntries(full_path);
-                } else if (is_file(full_path) || is_link(full_path)) {
-                    ++total;
-                }
-            }
-        }
-
-        int progress = 0;
-
-        foreach string path in (ARGV) {
-            string full_path = base_dir ? base_dir + "/" + path : path;
-            if (is_dir(full_path)) {
-                count += walkDirectory(tar, full_path, path, opts.dereference ?? False,
-                    verbose, NOTHING, \progress, total);
-            } else if (is_file(full_path) || is_link(full_path)) {
-                if (is_link(full_path) && !(opts.dereference ?? False)) {
-                    tar.addSymlink(path, readlink(full_path));
-                } else {
-                    tar.addFile(path, full_path);
-                }
-                ++count;
-                if (verbose) {
-                    ++progress;
-                    stderr.printf("[%d/%d] %s\n", progress, total, path);
-                }
-            } else {
-                throw "TAR-ERROR", sprintf("path does not exist: %s", full_path);
-            }
-        }
-
+        TarFile tar(archive_path, "w", create_opts, limits);
+        int count = addPaths(tar, opts);
         tar.close();
 
         stderr.printf("%s created %s (%s, %s, %s)\n",
@@ -425,30 +385,7 @@ class QTarApp {
 
         string archive_path = shift ARGV;
         TarFile tar(archive_path, "a", NOTHING, limits);
-        int count = 0;
-
-        *string base_dir = opts.directory;
-
-        foreach string path in (ARGV) {
-            string full_path = base_dir ? base_dir + "/" + path : path;
-            if (is_dir(full_path)) {
-                count += walkDirectory(tar, full_path, path, opts.dereference ?? False,
-                    opts.verbose ?? False);
-            } else if (is_file(full_path) || is_link(full_path)) {
-                if (is_link(full_path) && !(opts.dereference ?? False)) {
-                    tar.addSymlink(path, readlink(full_path));
-                } else {
-                    tar.addFile(path, full_path);
-                }
-                if (opts.verbose) {
-                    printf("%s\n", path);
-                }
-                ++count;
-            } else {
-                throw "TAR-ERROR", sprintf("path does not exist: %s", full_path);
-            }
-        }
-
+        int count = addPaths(tar, opts);
         tar.close();
 
         stderr.printf("%s added %s to %s\n",
@@ -912,98 +849,35 @@ class QTarApp {
 
     # --- Helpers ---
 
-    #! Count entries in a directory tree (for progress total)
-    private int countEntries(string fs_path, *hash<string, bool> visited) {
-        string canonical = realpath(fs_path);
-        if (visited{canonical}) {
-            return 0;
+    #! Adds the files and directories in ARGV to the archive, and returns the number of entries
+    private int addPaths(TarFile tar, hash<auto> opts) {
+        bool dereference = opts.dereference ?? False;
+        *code progress;
+        if (opts.verbose) {
+            progress = sub (string name, int current, int total) {
+                stderr.printf("[%d/%d] %s\n", current, total, name);
+            };
         }
-        visited{canonical} = True;
 
-        int count = 1;  # The directory itself
-        Dir d();
-        d.chdir(fs_path);
-        count += d.listFiles().size();
-
-        foreach string name in (d.listDirs()) {
-            string full_path = fs_path + "/" + name;
-            if (is_link(full_path)) {
+        int count = 0;
+        foreach string path in (ARGV) {
+            string full_path = opts.directory ? opts.directory + "/" + path : path;
+            if (is_link(full_path) && !dereference && !is_dir(full_path)) {
+                tar.addSymlink(path, readlink(full_path));
                 ++count;
-            } else {
-                count += countEntries(full_path, visited);
+                if (progress) {
+                    progress(path, 1, 1);
+                }
+                continue;
             }
+            int added = tar.addPath(path, full_path, <TarAddOptions>{"dereference_symlinks": dereference}, progress);
+            if (!added) {
+                stderr.printf("%s '%s' is left out: it is the archive itself, or no file or directory\n",
+                    tc.warning("warning:"), full_path);
+            }
+            count += added;
         }
-
         return count;
-    }
-
-    #! Walk a directory recursively, adding entries to the tar archive
-    private int walkDirectory(TarFile tar, string fs_path, string archive_prefix,
-            bool dereference, bool verbose, *hash<string, bool> visited,
-            *reference<int> progress_count, int total = -1) {
-        # Symlink loop detection via canonical path tracking
-        string canonical = realpath(fs_path);
-        if (visited{canonical}) {
-            return 0;
-        }
-        visited{canonical} = True;
-
-        tar.addDirectory(archive_prefix.endsWith("/") ? archive_prefix : archive_prefix + "/");
-        int local_count = 1;
-        if (verbose) {
-            if (total >= 0) {
-                ++progress_count;
-                stderr.printf("[%d/%d] %s\n", progress_count, total, archive_prefix + "/");
-            } else {
-                stderr.printf("%s\n", archive_prefix + "/");
-            }
-        }
-
-        Dir d();
-        d.chdir(fs_path);
-
-        foreach string name in (d.listFiles()) {
-            string full_path = fs_path + "/" + name;
-            string archive_name = archive_prefix + "/" + name;
-
-            if (is_link(full_path) && !dereference) {
-                tar.addSymlink(archive_name, readlink(full_path));
-            } else {
-                tar.addFile(archive_name, full_path);
-            }
-            ++local_count;
-            if (verbose) {
-                if (total >= 0) {
-                    ++progress_count;
-                    stderr.printf("[%d/%d] %s\n", progress_count, total, archive_name);
-                } else {
-                    stderr.printf("%s\n", archive_name);
-                }
-            }
-        }
-
-        foreach string name in (d.listDirs()) {
-            string full_path = fs_path + "/" + name;
-            string archive_name = archive_prefix + "/" + name;
-
-            if (is_link(full_path) && !dereference) {
-                tar.addSymlink(archive_name, readlink(full_path));
-                ++local_count;
-                if (verbose) {
-                    if (total >= 0) {
-                        ++progress_count;
-                        stderr.printf("[%d/%d] %s\n", progress_count, total, archive_name);
-                    } else {
-                        stderr.printf("%s\n", archive_name);
-                    }
-                }
-            } else {
-                local_count += walkDirectory(tar, full_path, archive_name, dereference,
-                    verbose, visited, \progress_count, total);
-            }
-        }
-
-        return local_count;
     }
 
     #! Get compression method from command-line flags or filename extension
@@ -1137,6 +1011,7 @@ class QTarApp {
         printf("  %s    Archive format: pax (default), ustar, gnu, v7\n", tc.dim("-f, --format=FMT"));
         printf("  %s   Follow symlinks\n", tc.dim("-L, --dereference"));
         printf("  %s  Change to DIR before adding files\n", tc.dim("-C, --directory=DIR"));
+        printLimitUsage();
         printf("  %s       Verbose (list files as added)\n", tc.dim("-v, --verbose"));
     }
 
@@ -1172,9 +1047,9 @@ class QTarApp {
         printLimitUsage();
     }
 
-    # Prints the help for the limits, which all commands that read an archive have
+    # Prints the help for the limits, which all commands with an archive have
     private printLimitUsage() {
-        printf("  %s Limit for reading archives (repeatable), as in max_total_size=100G\n",
+        printf("  %s Limit for the command (repeatable), as in max_total_size=100G\n",
             tc.dim("    --limit=NAME=N"));
     }
 

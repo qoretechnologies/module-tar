@@ -1042,7 +1042,7 @@ public class TarLimitsTest inherits QUnit::Test {
         first.add("b", binary(strmul("b", 6000)));
         first.close();
         binary data = File::readBinaryFile(path);
-        foreach hash<auto> i in ({"max_entries": 1, "max_total_size": 100000, "max_memory_size": 200000}.pairIterator()) {
+        foreach hash<auto> i in ({"max_entries": 1, "max_total_size": 100000}.pairIterator()) {
             writeData(path, data);
             try {
                 new TarFile(path, "a", NOTHING, limits(i.key, i.value));
@@ -1053,15 +1053,13 @@ public class TarLimitsTest inherits QUnit::Test {
             assertEq(data, File::readBinaryFile(path), i.key);
             assertEq(("a.tar.gz",), names(dir), i.key);
         }
-        # the file itself stays, with its mode and its other names
+        # a new file replaces it, with its mode
         chmod(path, 0640);
-        assertEq("", backquote(sprintf("ln %s %s/other 2>&1", path, dir)));
-        int inode = hstat(path).inode;
         TarFile tar(path, "a");
         tar.add("c", binary("ccc"));
         tar.close();
-        assertEq((inode, 0640), (hstat(path).inode, hstat(path).mode & 0777));
-        assertEq((500000, 6000, 3), map $1.size(), (new TarFile(dir + "/other", "r")).readAll().iterator());
+        assertEq(0640, hstat(path).mode & 0777);
+        assertEq((500000, 6000, 3), map $1.size(), (new TarFile(path, "r")).readAll().iterator());
         # large entries that do not fit into one block, and an archive that gets smaller than the file
         foreach *hash<TarCreateOptions> opts in ((NOTHING, <TarCreateOptions>{"compression_method": TAR_CM_NONE})) {
             string large = dir + "/large.tar";
@@ -1078,25 +1076,12 @@ public class TarLimitsTest inherits QUnit::Test {
         assertThrows("TAR-ERROR", sub () { new TarFile(path, "a"); });
         assertEq(bad, File::readBinaryFile(path));
 
-        # one entry is enough
+        # nothing is kept in memory
         path = dir + "/one";
         writeData(path, archive({"a": 500000}, TAR_CM_NONE));
-        reached("max_memory_size", 200000, "a", "one", sub () {
-            new TarFile(path, "a", NOTHING, limits("max_memory_size", 200000));
-        });
-
-        # entries without data are copied to memory, too
-        path = dir + "/many";
-        TarFile many(path, "w");
-        foreach int i in (xrange(1000)) {
-            many.addDirectory(i.toString());
-        }
-        many.close();
-        assertThrows("TAR-LIMIT-ERROR", "max_memory_size", sub () {
-            new TarFile(path, "a", NOTHING, limits("max_memory_size", 100000));
-        });
-        # the archive stays as it is
-        assertEq(1000, (new TarFile(path, "r")).entryCount());
+        tar = new TarFile(path, "a", NOTHING, limits("max_memory_size", 200000));
+        tar.close();
+        assertEq(1, (new TarFile(path, "r")).entryCount());
     }
 
     readAllTest() {
@@ -1870,7 +1855,8 @@ public class TarLimitsTest inherits QUnit::Test {
             "directory/archive": {"directory_path": dir + "/files"},
         }.pairIterator()) {
             AbstractDataProvider dp = DataProvider::getFactoryObjectFromString("tar{max_memory_size=100}/" + i.key);
-            reached("max_memory_size", 100, NOTHING, i.key, sub () { dp.doRequest(i.value); });
+            # the paths of a directory count, too
+            reached("max_memory_size", 100, i.value.directory_path, i.key, sub () { dp.doRequest(i.value); });
             # the size of the archive
             int size = DataProvider::getFactoryObjectFromString("tar/" + i.key).doRequest(i.value).archive_data.size();
             dp = DataProvider::getFactoryObjectFromString(sprintf("tar{max_memory_size=%d}/%s", size - 1, i.key));

@@ -93,6 +93,31 @@ private:
     }
 };
 
+//! The information about an entry; it is freed with the object
+class ArchiveEntryGuard {
+public:
+    DLLLOCAL explicit ArchiveEntryGuard(struct archive_entry* e = nullptr) : entry(e) {
+    }
+
+    DLLLOCAL ~ArchiveEntryGuard() {
+        archive_entry_free(entry);
+    }
+
+    ArchiveEntryGuard(const ArchiveEntryGuard&) = delete;
+    ArchiveEntryGuard& operator=(const ArchiveEntryGuard&) = delete;
+
+    DLLLOCAL struct archive_entry* get() const {
+        return entry;
+    }
+
+    DLLLOCAL explicit operator bool() const {
+        return entry;
+    }
+
+private:
+    struct archive_entry* entry;
+};
+
 //! Returns a UTF-8 string in Unicode Normalization Form C (canonical composition)
 /** libarchive normalizes the UTF-8 names of pax headers when it reads them: to NFD on macOS, and to NFC on other
     platforms; the names of ustar and GNU headers are read as they are stored.  A name can therefore not be read

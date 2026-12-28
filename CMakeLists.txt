@@ -54,6 +54,7 @@ set(CPP_SRC
     src/tar-module.cpp
     src/TarLimits.cpp
     src/TarReader.cpp
+    src/TarSource.cpp
     src/QoreTarFile.cpp
     src/TarInputStream.cpp
     src/TarOutputStream.cpp
