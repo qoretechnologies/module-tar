@@ -647,8 +647,9 @@ class AddPathTest inherits QUnit::Test {
     tooLongTest() {
         # a path that the system does not take as one name, below a directory that it does take
         string dir = newDir();
+        string path;
         foreach string part in ("/b", "/a") {
-            string path = dir + part;
+            path = dir + part;
             mkdir(path);
             for (int i = 0; i < 15; ++i) {
                 path += "/" + strmul("d", 200);
@@ -658,7 +659,8 @@ class AddPathTest inherits QUnit::Test {
                 rename(dir + "/b", path + "/b");
             }
         }
-        on_exit system("rm -r " + dir);
+        # only with both parts next to each other again can every system remove them
+        on_exit rename(path + "/b", dir + "/b");
         TarFile tar();
         assertThrows("TAR-ERROR", "too long", sub () { tar.addPath("x", dir); });
         assertEq(0, archived(tar).entryCount());
