@@ -75,6 +75,7 @@ public class TarTest inherits QUnit::Test {
         addTestCase("Progress callback tests", \progressCallbackTest());
         addTestCase("Getter method tests", \getterMethodTest());
         addTestCase("Error condition tests", \errorConditionTest());
+        addTestCase("files whose names start with ._", \dotUnderscoreTest());
 
         set_return_value(main());
     }
@@ -2137,6 +2138,46 @@ public class TarTest inherits QUnit::Test {
     }
 
     # Test name lookup functions
+    # such files are ordinary entries on all platforms
+    dotUnderscoreTest() {
+        hash<string, string> files = {
+            "._x": "first",
+            "x": "second",
+            "dir/._y": strmul("third", 1000),
+            "dir/y": "fourth",
+            "._last": "fifth",
+        };
+        foreach int format in (TAR_FORMAT_USTAR, TAR_FORMAT_PAX, TAR_FORMAT_GNU) {
+            foreach int method in (TAR_CM_NONE, TAR_CM_GZIP) {
+                string label = get_format_name(format) + " " + get_compression_name(method);
+                TarFile tar(options: <TarCreateOptions>{"format": format, "compression_method": method});
+                map tar.add($1.key, $1.value), files.pairIterator();
+                binary data = tar.toData();
+
+                string path = testDir + "/dot-underscore.tar";
+                {
+                    File f();
+                    f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+                    f.write(data);
+                }
+                foreach TarFile archive in (new TarFile(data), new TarFile(path)) {
+                    assertEq(keys files, (map $1.name, archive.entries()), label);
+                    assertEq((map $1.size(), files.iterator()), (map $1.size, archive.entries()), label);
+                    assertEq(files.size(), archive.entryCount(), label);
+                    map assertEq($1.value, archive.readText($1.key), label + ": " + $1.key), files.pairIterator();
+                    assertEq((map {$1.key: binary($1.value)}, files.pairIterator()), archive.readAll(), label);
+                    assertEq(files.size(), (map $1, archive.verify(), $1.valid).size(), label);
+
+                    string dir = testDir + "/dot-underscore-" + format + method;
+                    archive.extractAll(<TarExtractOptions>{"destination": dir, "overwrite": True});
+                    map assertEq($1.value, File::readTextFile(dir + "/" + $1.key), label + ": " + $1.key),
+                        files.pairIterator();
+                    archive.close();
+                }
+            }
+        }
+    }
+
     nameLookupTest() {
         # Compression method names
         assertEq("none", get_compression_name(TAR_CM_NONE), "CM_NONE -> none");

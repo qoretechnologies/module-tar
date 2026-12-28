@@ -449,6 +449,13 @@ int TarReader::openInput(bool can_seek, ExceptionSink* xsink) {
     archive_read_support_format_tar(archive);
     archive_read_support_format_empty(archive);
 
+    // on macOS, libarchive would take a file "._x" as metadata of the next entry; it is an entry like all others.
+    // ARCHIVE_FAILED: this version of libarchive doesn't have the option
+    if (archive_read_set_format_option(archive, "tar", "mac-ext", nullptr) < ARCHIVE_FAILED) {
+        xsink->raiseException("TAR-ERROR", "failed to open archive for reading: %s", get_archive_error(archive));
+        return -1;
+    }
+
     const unsigned char* start;
     size_t size;
     if (data) {

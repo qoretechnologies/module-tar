@@ -17,6 +17,7 @@
     - entries with the same name keep their own content: the action \c entry/delete copied the content of the first one
       to all of them, and \c data/decompress returned it with the information of the last one; the last one is returned
       now, as when the archive is extracted
+    - files whose names start with <tt>._</tt> are ordinary entries on macOS, too
     - added @ref Qore::Tar::TarFile::addEntries() "TarFile::addEntries()", which adds the entries of another archive
     - an extracted file gets its name when it is complete: if an entry cannot be read, an old file of this name stays,
       and there is no incomplete file. The new file has another name in the same directory until then, which starts
