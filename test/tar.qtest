@@ -2252,8 +2252,10 @@ public class TarTest inherits QUnit::Test {
             TarFile tar(tarPath, "r");
             list<string> extracted = tar.extractAll(
                 <TarExtractOptions>{"destination": extractDir},
-                sub (string name, int current, int total) {
+                # the return value is ignored
+                list<string> sub (string name, int current, int total) {
                     calls += {"name": name, "current": current, "total": total};
+                    return (name,);
                 },
             );
             tar.close();

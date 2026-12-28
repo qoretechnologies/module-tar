@@ -185,6 +185,7 @@ class AddPathTest inherits QUnit::Test {
         addTestCase("addFile", \addFileTest());
         addTestCase("the object of a stream", \streamObjectTest());
         addTestCase("calls of an archive from its stream", \streamCallTest());
+        addTestCase("calls of an archive from the stream of another one", \sourceCallTest());
         addTestCase("a call that fails in an entry", \failedCallTest());
         addTestCase("an archive that entries are added to", \appendTest());
         addTestCase("a cancelled call", \cancelTest());
@@ -808,6 +809,68 @@ class AddPathTest inherits QUnit::Test {
             }
         }
         return rv;
+    }
+
+    #! an archive gets the entries of another one, which is read from a stream: the stream cannot use the first one
+    sourceCallTest() {
+        binary empty = (new TarFile()).toData();
+        TarFile source();
+        source.add("a", binary("content"));
+        binary data = source.toData();
+        list<string> reads = ("entries", "entryCount", "hasEntry", "getEntry", "read", "readText", "readAll", "verify",
+            "getInputStream", "source of addEntries", "extractAll", "extract", "extractTo");
+        string file = newDir() + "/target.tar";
+        foreach binary from in (data, empty) {
+            foreach string kind in ("memory", "file", "stream") {
+                HookOutputStream os();
+                TarFile tar = kind == "memory" ? new TarFile() : kind == "file" ? new TarFile(file, "w") : new TarFile(os);
+                tar.add("first", binary("1"));
+                HookInputStream is(from);
+                TarFile other(is);
+                int calls = 0;
+                list<string> accepted = ();
+                is.hook = sub () {
+                    ++calls;
+                    accepted += AddPathTest::getAccepted(tar);
+                };
+                string label = sprintf("%s, %d bytes", kind, from.size());
+                assertEq(from == data ? 1 : 0, tar.addEntries(other), label);
+                assertGt(1, calls, label);
+                # an archive in memory can be read
+                assertEq((), (select accepted, !inlist($1.split(":")[0], reads) || kind != "memory"), label);
+                is.hook = NOTHING;
+
+                # the archive is as it was, and can be used again
+                tar.add("last", binary("2"));
+                if (kind == "memory") {
+                    os.data = tar.toData();
+                }
+                tar.close();
+                TarFile written = kind == "file" ? new TarFile(file) : new TarFile(os.data);
+                assertEq(("first",) + (from == data ? ("a",) : ()) + ("last",), (map $1.name, written.entries()), label);
+            }
+        }
+
+        # an exception of the stream: nothing is added, and the archive can be used
+        TarFile tar();
+        HookInputStream is(data);
+        TarFile other(is);
+        is.hook = sub () { throw "MY-ERROR", "no data"; };
+        assertThrows("MY-ERROR", \tar.addEntries(), other);
+        is.hook = NOTHING;
+        assertEq(1, tar.addEntries(other));
+        assertEq({"a": binary("content")}, (new TarFile(tar.toData())).readAll());
+
+        # two archives from streams that use each other
+        HookInputStream one(data);
+        HookInputStream two(data);
+        TarFile first(one);
+        TarFile second(two);
+        int calls = 0;
+        one.hook = sub () { ++calls; assertEq(1, second.entryCount()); };
+        two.hook = sub () { ++calls; assertThrows("TAR-ERROR", "its input stream is read", \first.entryCount()); };
+        assertEq(1, first.entryCount());
+        assertGt(1, calls);
     }
 
     #! the methods of the stream run in the middle of a call of the archive: they can't use it

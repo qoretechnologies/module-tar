@@ -530,23 +530,37 @@ BinaryNode* QoreTarFile::toData(ExceptionSink* xsink) {
     return result;
 }
 
-//! For a call of Qore code in the middle of a method: the code can call the same archive again, which is refused then
-class QoreTarFile::CodeCall {
+//! While this object exists, calls that write, close or return the archive are refused
+/** For methods in which Qore code runs: it can call the same archive again.
+*/
+class QoreTarFile::InUse {
 public:
     //! @param what what the archive does, for the exception; a string constant
-    DLLLOCAL CodeCall(QoreTarFile& tar, const char* what) : tar(tar) {
+    DLLLOCAL InUse(QoreTarFile& tar, const char* what) : tar(tar), outer(tar.in_progress) {
         tar.in_progress = what;
     }
 
-    DLLLOCAL ~CodeCall() {
-        tar.in_progress = nullptr;
+    DLLLOCAL ~InUse() {
+        tar.in_progress = outer;
     }
 
-    CodeCall(const CodeCall&) = delete;
-    CodeCall& operator=(const CodeCall&) = delete;
+    InUse(const InUse&) = delete;
+    InUse& operator=(const InUse&) = delete;
 
 private:
     QoreTarFile& tar;
+    const char* const outer;
+};
+
+//! For a call of Qore code in the middle of a method
+class QoreTarFile::CodeCall {
+public:
+    //! @param what what the archive does, for the exception; a string constant
+    DLLLOCAL CodeCall(QoreTarFile& tar, const char* what) : in_use(tar, what) {
+    }
+
+private:
+    InUse in_use;
     //! the code runs in the locale of the program
     TarUtf8LocaleHelper::Suspend own_locale;
 };
@@ -581,8 +595,11 @@ int QoreTarFile::readStream(ExceptionSink* xsink) {
         }
     }
     in_memory = true;
-    input_stream->deref(xsink);
+    // the destructor of the stream's class can be Qore code, too
+    InputStream* stream = input_stream;
     input_stream = nullptr;
+    CodeCall call(*this, "its input stream is released");
+    stream->deref(xsink);
     return *xsink ? -1 : 0;
 }
 
@@ -868,6 +885,8 @@ int64 QoreTarFile::addEntries(QoreTarFile& source, const QoreListNode* without, 
     if (!checkOpen(xsink, true) || !source.checkOpen(xsink, false)) {
         return -1;
     }
+    // the other archive can be read from a stream of the caller
+    InUse in_use(*this, "the entries of another archive are added to it");
     std::unordered_set<std::string> names;
     if (getNames(without, names, xsink)) {
         return -1;
@@ -1842,7 +1861,7 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
             args->push(current, xsink);
             args->push(total_entries, xsink);
             TarUtf8LocaleHelper::Suspend own_locale;
-            progress_callback->execValue(*args, xsink);
+            ValueHolder ignored(progress_callback->execValue(*args, xsink), xsink);
             if (*xsink) {
                 break;
             }

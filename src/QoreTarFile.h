@@ -189,6 +189,7 @@ public:
     DLLLOCAL int checkMemory(size_t size, ExceptionSink* xsink) const;
 
 private:
+    class InUse;
     class CodeCall;
     class WriteGuard;
 

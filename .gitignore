@@ -10,4 +10,4 @@ debian/*.substvars
 debian/qore-tar-module/
 debian/qore-tar-module-doc/
 debian/tmp/
-debian/__pycache__/
+__pycache__/
