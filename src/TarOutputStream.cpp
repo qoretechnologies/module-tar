@@ -59,6 +59,10 @@ void TarOutputStream::write(const void* ptr, int64 count, ExceptionSink* xsink) 
         xsink->raiseException("TAR-ERROR", "entry too large to buffer");
         return;
     }
+    if (parent->checkMemory(old_size + count, xsink)) {
+        closed = true;
+        return;
+    }
     try {
         buffer.resize(old_size + count);
     } catch (const std::exception& e) {
@@ -99,8 +103,7 @@ void TarOutputStream::close(ExceptionSink* xsink) {
 
     int r = archive_write_header(archive, entry);
     if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write entry header: %s",
-                              get_archive_error(archive));
+        parent->raiseWriteError("failed to write entry header", xsink);
         archive_entry_free(entry);
         return;
     }
@@ -108,8 +111,7 @@ void TarOutputStream::close(ExceptionSink* xsink) {
     if (!buffer.empty()) {
         la_ssize_t written = archive_write_data(archive, buffer.data(), buffer.size());
         if (written < 0 || (size_t)written != buffer.size()) {
-            xsink->raiseException("TAR-ERROR", "failed to write entry data: %s",
-                                  get_archive_error(archive));
+            parent->raiseWriteError("failed to write entry data", xsink);
         }
     }
 

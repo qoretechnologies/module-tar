@@ -16,6 +16,8 @@
 
     Archives with \c compress, \c lzma and \c lzip compression can also be read. An archive can only have one
     compression, which is found from its first bytes; one that is compressed twice is refused.
+    The start of \c lzma data has no fixed value: a very old archive without a \c ustar header, whose first entry has a
+    name of at most three characters such as <tt>]</tt> or <tt>a@@</tt>, can be taken for it, and is refused then.
 
     Compression levels range from 1 (fastest) to 9 (best):
 

@@ -63,18 +63,6 @@ public class TarDeleteEntryDataProvider inherits TarDataProviderBase {
         return new TarDeleteEntryResponseDataType();
     }
 
-    #! Converts TarEntryInfo metadata to TarAddOptions for preserving metadata during copy
-    private static hash<TarAddOptions> entryInfoToAddOptions(hash<TarEntryInfo> info) {
-        return <TarAddOptions>{
-            "mode": info.mode,
-            "uid": info.uid,
-            "gid": info.gid,
-            "uname": info.uname,
-            "gname": info.gname,
-            "modified": info.modified,
-        };
-    }
-
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths and locations in the request are the caller's input, also for the code that a host-created
         # provider was lent to: refused before anything is read or written if that code is restricted (issue #6)
@@ -126,31 +114,9 @@ public class TarDeleteEntryDataProvider inherits TarDataProviderBase {
             create_opts.format = getTarFormat(req.format);
         }
 
-        # the archive is read once for all files
-        hash<string, binary> contents = src.readAll();
-
         TarFile dest(create_opts, limits);
-        int remaining = 0;
-
-        foreach hash<TarEntryInfo> entry in (entries) {
-            if (entry.name == target) {
-                continue;
-            }
-
-            hash<TarAddOptions> add_opts = entryInfoToAddOptions(entry);
-
-            if (entry.is_directory) {
-                dest.addDirectory(entry.name, add_opts);
-            } else if (entry.is_symlink) {
-                dest.addSymlink(entry.name, entry.link_target, add_opts);
-            } else if (entry.is_hardlink) {
-                dest.addHardlink(entry.name, entry.link_target, add_opts);
-            } else {
-                binary content = contents{entry.name} ?? binary();
-                dest.add(entry.name, content, add_opts);
-            }
-            ++remaining;
-        }
+        # each entry keeps its own content, also if there are others of the same name
+        int remaining = dest.addEntries(src, target);
 
         src.close();
         binary result_data = dest.toData();

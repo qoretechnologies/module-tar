@@ -32,6 +32,7 @@
 #include <memory>
 #include <string>
 #include <unistd.h>
+#include <unordered_set>
 #include <vector>
 
 //! A file descriptor that is closed with the object
@@ -107,9 +108,11 @@ public:
     DLLLOCAL BinaryNode* read(const char* name, ExceptionSink* xsink);
 
     //! Reads all files or those with the given names in one pass
-    /** @return a hash of the contents by name; the first entry of a name counts
+    /** @param latest true if the last file of a name counts, not the first entry
+
+        @return a hash of the contents by name
     */
-    DLLLOCAL QoreHashNode* readAll(const QoreListNode* names, ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* readAll(const QoreListNode* names, bool latest, ExceptionSink* xsink);
 
     //! Reads the data of all entries, and returns a list with a TarVerifyResult hash for each one
     DLLLOCAL QoreListNode* verify(ExceptionSink* xsink);
@@ -153,6 +156,13 @@ public:
     //! Add hardlink entry
     DLLLOCAL void addHardlink(const char* name, const char* target, const QoreHashNode* opts, ExceptionSink* xsink);
 
+    //! Adds the entries of another archive, each one with its own content
+    /** @param without the names of entries that are not added
+
+        @return the number of entries that were added, or -1 for an exception
+    */
+    DLLLOCAL int64 addEntries(QoreTarFile& source, const QoreListNode* without, ExceptionSink* xsink);
+
     //! Extract all entries to directory, returns list of extracted entry names
     DLLLOCAL QoreListNode* extractAll(const char* destPath, const QoreHashNode* opts,
                                        ExceptionSink* xsink,
@@ -187,6 +197,18 @@ public:
     //! Get writer handle (for stream classes)
     DLLLOCAL struct archive* getWriteArchive() const { return write_archive; }
 
+    //! Raises the exception for an error of the write archive
+    /** @param what what has failed
+    */
+    DLLLOCAL void raiseWriteError(const char* what, ExceptionSink* xsink) const;
+
+    //! Checks if an archive in memory can have more data; an archive in a file or a stream always can
+    /** @param size the size of the data
+
+        @return 0 for OK, -1 for an exception
+    */
+    DLLLOCAL int checkMemory(size_t size, ExceptionSink* xsink) const;
+
 private:
     std::string filepath;
     TarMode mode;
@@ -202,6 +224,8 @@ private:
 
     //! An archive in memory; a new one is used if it changes while a stream reads it
     std::shared_ptr<TarBuffer> memory_buffer = std::make_shared<TarBuffer>();
+    //! The size that the archive in memory would have, if that is more than the limit; nothing more is written then
+    int64 memory_needed = 0;
     //! For the pointer and the size of the buffer
     mutable QoreThreadLock buffer_lock;
 
@@ -303,9 +327,12 @@ private:
     DLLLOCAL void openAppend(ExceptionSink* xsink);
 
     //! Copy entries from an archive to the write archive
-    /** @return 0 for OK, -1 for an exception
+    /** @param without the names in NFC of entries that are not copied, or nullptr
+
+        @return the number of entries that were copied, or -1 for an exception
     */
-    DLLLOCAL int copyEntries(TarReader& reader, ExceptionSink* xsink);
+    DLLLOCAL int64 copyEntries(TarReader& reader, const std::unordered_set<std::string>* without,
+                               ExceptionSink* xsink);
 
     //! Replaces the content of the archive file with the copied entries
     /** @return 0 for OK, -1 for an exception

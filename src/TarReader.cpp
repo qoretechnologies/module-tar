@@ -102,11 +102,24 @@ la_int64_t TarReader::skipBytesCallback(struct archive*, void* self, la_int64_t 
     return static_cast<TarReader*>(self)->skipBytes(size);
 }
 
+int TarReader::checkSilent(struct archive* for_archive) const {
+    if (!unpacker || input_pos - unpacked_pos <= MaxSilentSize) {
+        return 0;
+    }
+    // older versions of libarchive do not know "%lld"
+    archive_set_error(for_archive, EINVAL, "the compression has more than %jd bytes without content",
+        static_cast<intmax_t>(MaxSilentSize));
+    return -1;
+}
+
 la_ssize_t TarReader::readInput(struct archive* for_archive, const void** ptr) {
     if (data) {
         size_t size = std::min<size_t>(data->size() - input_pos, BlockSize);
         *ptr = data->data() + input_pos;
         input_pos += size;
+        if (checkSilent(for_archive)) {
+            return ARCHIVE_FATAL;
+        }
         return counter.checkCancel(size, sink) ? ARCHIVE_FATAL : size;
     }
     *ptr = buffer.get();
@@ -123,6 +136,9 @@ la_ssize_t TarReader::readInput(struct archive* for_archive, const void** ptr) {
         input_pos += rc;
     }
     peeked = false;
+    if (checkSilent(for_archive)) {
+        return ARCHIVE_FATAL;
+    }
     if (input_size == INT64_MAX) {
         // the size of a pipe is not known
         counter.setArchiveSize(input_pos);
@@ -136,6 +152,10 @@ la_ssize_t TarReader::readBytes(const void** ptr) {
         return ARCHIVE_FATAL;
     }
     if (in_header) {
+        // libarchive can need much time for a block
+        if (counter.checkCancel(sink)) {
+            return ARCHIVE_FATAL;
+        }
         int64 size = delivered - header_start;
         if (size > MaxHeaderSize) {
             sink->raiseException("TAR-ERROR", "cannot read an archive entry header: the headers of an entry are larger "
@@ -167,6 +187,7 @@ la_ssize_t TarReader::readBytes(const void** ptr) {
             }
             block = static_cast<const char*>(p);
         }
+        unpacked_pos = input_pos;
         rc = std::min<size_t>(block_size, BlockSize);
         *ptr = block;
         block += rc;
@@ -177,8 +198,188 @@ la_ssize_t TarReader::readBytes(const void** ptr) {
             return rc;
         }
     }
+    if (findLists(static_cast<const char*>(*ptr), rc)) {
+        return ARCHIVE_FATAL;
+    }
     delivered += rc;
     return rc;
+}
+
+//! Returns the number in a field of a tar header; -1 if there is none
+static int64 tar_header_number(const char* field, size_t size) {
+    if (*field & 0x80) {
+        // a binary number; only small ones are of interest
+        int64 rv = *field & 0x3f;
+        for (size_t i = 1; i < size; ++i) {
+            if (rv > (INT64_MAX >> 8)) {
+                return INT64_MAX;
+            }
+            rv = (rv << 8) | static_cast<unsigned char>(field[i]);
+        }
+        return rv;
+    }
+    size_t i = 0;
+    while (i < size && (field[i] == ' ' || field[i] == '\t')) {
+        ++i;
+    }
+    int64 rv = -1;
+    for (; i < size && field[i] >= '0' && field[i] <= '7'; ++i) {
+        rv = std::max<int64>(rv, 0) * 8 + (field[i] - '0');
+    }
+    return rv;
+}
+
+//! Returns true if the block can be a header of tar
+static bool tar_is_header(const char* header) {
+    int64 number = tar_header_number(header + 148, 8);
+    if (number <= 0) {
+        return false;
+    }
+    // the sum of all bytes, with spaces in its own field; some writers used signed bytes
+    int64 sum = 8 * ' ';
+    int64 signed_sum = sum;
+    for (size_t i = 0; i < 512; ++i) {
+        if (i < 148 || i >= 156) {
+            sum += static_cast<unsigned char>(header[i]);
+            signed_sum += static_cast<signed char>(header[i]);
+        }
+    }
+    return number == sum || number == signed_sum;
+}
+
+void TarReader::findListsAt(const char* ptr, size_t size, int64 offset) {
+    int64 end = offset + size;
+    // the headers of tar are at multiples of 512
+    int64 pos = (std::max(next_header, offset) + 511) / 512 * 512;
+    for (; pos + 512 <= end; pos += 512) {
+        const char* header = ptr + (pos - offset);
+        if (!tar_is_header(header)) {
+            continue;
+        }
+        int64 content = std::max<int64>(tar_header_number(header + 124, 12), 0);
+        switch (header[156]) {
+            case 'A':
+                // an access list of Solaris
+                lists.emplace_back(pos, content);
+                // fall through
+            case 'g':
+            case 'K':
+            case 'L':
+            case 'x':
+            case 'X':
+                if (content <= MaxHeaderSize) {
+                    headers.emplace_back(pos, pos + 512 + (content + 511) / 512 * 512);
+                }
+                break;
+            case 'N':
+            case 'V':
+                // versions of libarchive differ
+                break;
+            default:
+                headers.emplace_back(pos, 0);
+                break;
+        }
+    }
+    next_header = std::max(next_header, pos);
+
+    // the records of pax headers are "<size of the record> <key>=<value>\n"; the value can have any bytes
+    static const char Key[] = " SCHILY.acl.";
+    static constexpr size_t KeySize = sizeof(Key) - 1;
+    size_t start = std::max<int64>(next_key - offset, 0);
+    while (start < size) {
+        const char* key = static_cast<const char*>(memmem(ptr + start, size - start, Key, KeySize));
+        if (!key) {
+            break;
+        }
+        size_t at = key - ptr;
+        start = at + KeySize;
+        next_key = offset + start;
+        int64 list = 0;
+        int64 unit = 1;
+        size_t digits = at;
+        while (digits && isdigit(static_cast<unsigned char>(ptr[digits - 1]))) {
+            // leading zeros are allowed
+            int digit = ptr[--digits] - '0';
+            if (digit) {
+                list = unit > MaxListSize ? MaxListSize + 1 : list + digit * unit;
+            }
+            unit = std::min<int64>(unit * 10, MaxListSize * 10);
+        }
+        if (list) {
+            lists.emplace_back(offset + at, list);
+        }
+    }
+}
+
+int64 TarReader::findLastHeader() const {
+    int64 pos = header_offset;
+    // the headers are in the order of their offsets
+    for (const std::pair<int64, int64>& header : headers) {
+        if (header.first < pos) {
+            continue;
+        }
+        if (header.first > pos) {
+            break;
+        }
+        if (!header.second) {
+            return pos;
+        }
+        pos = header.second;
+    }
+    return INT64_MAX;
+}
+
+int TarReader::findLists(const char* ptr, size_t size) {
+    // what is needed from the last block: the digits before a key, and a header that is not complete
+    static constexpr size_t TailSize = 1023;
+    int64 offset = delivered + sought;
+    if (offset != list_end) {
+        // data was skipped
+        list_tail.clear();
+    }
+    if (!in_header) {
+        // the reader is behind the start of the last block, so an older list belongs to no later header
+        int64 old = list_block - TailSize;
+        auto is_old = [old](const std::pair<int64, int64>& i) { return i.first < old; };
+        lists.erase(std::remove_if(lists.begin(), lists.end(), is_old), lists.end());
+        headers.erase(std::remove_if(headers.begin(), headers.end(), is_old), headers.end());
+    }
+    list_block = offset;
+    list_end = offset + size;
+
+    if (!list_tail.empty()) {
+        size_t old = list_tail.size();
+        list_tail.append(ptr, std::min(size, TailSize));
+        findListsAt(list_tail.data(), list_tail.size(), offset - old);
+    }
+    findListsAt(ptr, size, offset);
+    if (size >= TailSize) {
+        list_tail.assign(ptr + size - TailSize, TailSize);
+    } else {
+        if (list_tail.empty()) {
+            list_tail.assign(ptr, size);
+        }
+        if (list_tail.size() > TailSize) {
+            list_tail.erase(0, list_tail.size() - TailSize);
+        }
+    }
+
+    if (in_header) {
+        // the content of the entry is not a list
+        int64 last = findLastHeader();
+        int64 sum = 0;
+        for (const std::pair<int64, int64>& list : lists) {
+            if (list.first >= header_offset && list.first < last) {
+                sum += std::min(list.second, MaxListSize + 1);
+                if (sum > MaxListSize) {
+                    sink->raiseException("TAR-ERROR", "cannot read an archive entry header: the access lists of an "
+                        "entry are larger than " QLLD " bytes", +MaxListSize);
+                    return -1;
+                }
+            }
+        }
+    }
+    return 0;
 }
 
 la_int64_t TarReader::skipBytes(la_int64_t size) {
@@ -368,6 +569,7 @@ bool TarReader::next(ExceptionSink* xsink) {
     }
     entry = nullptr;
     header_start = getPosition();
+    header_offset = archive_filter_bytes(archive, 0);
     in_header = true;
     int rc = archive_read_next_header(archive, &entry);
     in_header = false;

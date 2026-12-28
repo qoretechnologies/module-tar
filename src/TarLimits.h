@@ -106,6 +106,11 @@ public:
     */
     DLLLOCAL int checkCancel(int64 size, ExceptionSink* xsink);
 
+    //! Checks now if the call was cancelled
+    DLLLOCAL int checkCancel(ExceptionSink* xsink) {
+        return checkCancel(CheckSize, xsink);
+    }
+
     //! Counts the content of an entry that is returned in memory, before it is read
     /** @param size the size that the archive gives for it; TarReader reads no more than that
     */

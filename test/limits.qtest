@@ -94,6 +94,10 @@ public class TarLimitsTest inherits QUnit::Test {
         addTestCase("streams", \streamTest());
         addTestCase("archives from streams", \inputTest());
         addTestCase("formats and compressions", \formatTest());
+        addTestCase("access lists", \accessListTest());
+        addTestCase("compression without content", \silentTest());
+        addTestCase("entries of the same name", \sameNameTest());
+        addTestCase("new archives in memory", \newArchiveTest());
         addTestCase("cancelled calls", \cancelTest());
         addTestCase("data providers", \providerTest());
         addTestCase("qtar", \qtarTest());
@@ -428,18 +432,57 @@ public class TarLimitsTest inherits QUnit::Test {
         # the longest path: there must be space for the name that a file has until it is complete
         dir = newDir();
         int max = PlatformOS == "Darwin" ? 1024 : 4096;
-        foreach hash<auto> i in (({"size": max - 60}, {"size": max - 1, "error": "too long"},
+        foreach hash<auto> i in (({"size": max - 60}, {"size": max - 1, "error": "the system allows less than"},
             {"size": max, "error": "the system allows less than"})) {
+            string cwd = getcwd();
             int left = i.size - dir.size() - 1;
             name = (left % 2 ? "" : "d") + strmul("d/", (left - 1) / 2) + "f";
             assertEq(i.size, dir.size() + 1 + name.size());
             tar = new TarFile(extended({"path": name}) + end());
             if (i.error) {
-                assertThrows("TAR-ERROR", i.error, sub () { extractAll(tar, dir); });
+                foreach string call in (("extractAll", "extract", "overwrite")) {
+                    assertThrows("TAR-ERROR", i.error, sub () {
+                        if (call == "extract") {
+                            extractOne(tar, name, dir);
+                        } else {
+                            extractAll(tar, dir, call == "overwrite");
+                        }
+                    });
+                    assertEq((), names(dir), call + ": nothing is left");
+                    assertEq(cwd, getcwd(), call);
+                }
+                if (i.size < max) {
+                    # the directories are there, and there is no space for the first name of the file
+                    string parent = dirname(dir + "/" + name);
+                    mkdir(parent, 0755, True);
+                    assertThrows("TAR-ERROR", "destination file", sub () { tar.extractTo(name, dir + "/" + name); });
+                    assertEq((), names(parent), "nothing is left");
+                    assertEq(cwd, getcwd());
+                    remove_tree(dir);
+                    mkdir(dir);
+                }
             } else {
                 extractAll(tar, dir);
                 assertTrue(is_file(dir + "/" + name));
+                remove_tree(dir);
+                mkdir(dir);
             }
+        }
+        # a long last name is longer than the first name of the file, so all of the path can be used
+        foreach int size in ((max - 1, max)) {
+            int left = size - dir.size() - 1 - 100;
+            name = (left % 2 ? "d" : "") + strmul("d/", left / 2) + strmul("f", 100);
+            assertEq(size, dir.size() + 1 + name.size());
+            tar = new TarFile(extended({"path": name}) + end());
+            if (size < max) {
+                extractAll(tar, dir);
+                assertTrue(is_file(dir + "/" + name));
+                remove_tree(dir);
+                mkdir(dir);
+                continue;
+            }
+            assertThrows("TAR-ERROR", "its path needs " + max, sub () { extractAll(tar, dir); });
+            assertEq((), names(dir), "nothing is left");
         }
         # a parent that is a file
         dir = newDir();
@@ -761,7 +804,12 @@ public class TarLimitsTest inherits QUnit::Test {
         tar.add("a", binary(strmul("a", 2000)));
         reached("max_memory_size", 1000, NOTHING, "toData", sub () { tar.toData(); });
         tar.setLimits(new TarLimits());
-        assertEq(2000, (new TarFile(tar.toData())).read("a").size(), "after the limit was raised");
+        assertThrows("TAR-ERROR", "not complete", sub () { tar.toData(); });
+        # a limit that is raised in time counts
+        tar = new TarFile(NOTHING, limits("max_memory_size", 1000));
+        tar.add("a", binary(strmul("a", 2000)));
+        tar.setLimits(new TarLimits());
+        assertEq(2000, (new TarFile(tar.toData())).read("a").size());
     }
 
     ratioTest() {
@@ -1333,6 +1381,323 @@ public class TarLimitsTest inherits QUnit::Test {
         }
     }
 
+    accessListTest() {
+        int max = 128 * 1024;
+        list<string> kinds = ("SCHILY.acl.access", "SCHILY.acl.default", "SCHILY.acl.ace");
+        # returns an access list
+        code acl = string sub (int size) {
+            return strmul("u::r,", size / 5) + strmul(",", size % 5);
+        };
+        # returns a record; it can have more digits than it needs
+        code record = string sub (string key, string value, int digits = 6) {
+            string rest = " " + key + "=" + value + "\n";
+            string size = (rest.size() + digits).toString();
+            return strmul("0", digits - size.size()) + size + rest;
+        };
+        code pax = binary sub (string records) {
+            return header("x", records.size(), "x") + padded(records);
+        };
+        # an access list of Solaris
+        code solaris = binary sub (string value) {
+            string body = sprintf("%07o", 01000000 + value.size() / 5);
+            binary content = binary(body) + <00> + binary(value) + <00>;
+            return header("acl", content.size(), "A") + padded(content);
+        };
+        int one = max - record(kinds[0], "").size();
+        int half = max / 2 - 100;
+        binary good = pax(record(kinds[0], acl(half)));
+        hash<string, hash<auto>> cases = {
+            "largest": {"data": pax(record(kinds[0], acl(one)))},
+            "too large": {"data": pax(record(kinds[0], acl(one + 1))), "error": True},
+            "two": {"data": pax(record(kinds[0], acl(half)) + record(kinds[1], acl(half)))},
+            "two, too large": {"data": pax(record(kinds[0], acl(half)) + record(kinds[1], acl(half + 200))),
+                "error": True},
+            "two headers, too large": {"data": good + header("L", 2, "L") + padded("n") + pax(record(kinds[2],
+                acl(half + 200))), "error": True},
+            "zeros before the size": {"data": pax(record(kinds[2], acl(one + 100), 400)), "error": True},
+            "after an attribute": {"data": pax(record("SCHILY.xattr.user.a", strmul("y", 100000))
+                + record(kinds[0], acl(one + 100))), "error": True},
+            "Solaris": {"data": solaris(acl(max - 20))},
+            "Solaris, too large": {"data": solaris(acl(max)), "error": True},
+            "both, too large": {"data": good + solaris(acl(half + 200)), "error": True},
+        };
+        # the place where the library gets the next block does not matter
+        int start = 512 + record("SCHILY.xattr.user.a", "").size() + 6;
+        foreach int i in (xrange(-16, 4)) {
+            # the space before the key is there, also if there is another entry before it
+            foreach int first in ((0, 1024)) {
+                cases{"at the end of a block, " + i + ", " + first} = {
+                    "data": pax(record("SCHILY.xattr.user.a", strmul("y", 65536 - first + i - start))
+                        + record(kinds[1], acl(one + 100))),
+                    "error": True,
+                };
+            }
+        }
+        # an attribute can have any content, also what looks like a part of a header
+        cases{"content"} = {"data": pax(record("SCHILY.xattr.user.a", strmul("A" + strmul("7", 512), 600)))};
+        foreach int i in (xrange(-3, 4)) {
+            int before = 65536 + i * 256;
+            cases{"Solaris at the end of a block, " + i} = {
+                "data": header("L", before - 1024, "L") + padded(strmul("n", before - 1024)) + solaris(acl(max)),
+                "error": True,
+            };
+        }
+        string dir = newDir();
+        string path = dir + "/a";
+        foreach hash<auto> i in (cases.pairIterator()) {
+            binary first = archive({"first": 1}, TAR_CM_NONE).substr(0, 1024);
+            foreach binary before in ((binary(), first)) {
+                binary data = before + i.value.data + end();
+                writeData(path, data);
+                string label = i.key + ", " + before.size();
+                foreach TarFile tar in ((new TarFile(data), new TarFile(path, "r"), new TarFile(gzip(data)))) {
+                    if (!i.value.error) {
+                        assertEq(before ? 2 : 1, tar.entryCount(), label);
+                        continue;
+                    }
+                    try {
+                        tar.entries();
+                        fail(label);
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("TAR-ERROR", ex.err, label);
+                        assertRegex("access lists of an entry are larger than 131072 bytes", ex.desc, label);
+                    }
+                    assertThrows("TAR-ERROR", "access lists", sub () { tar.verify(); });
+                    assertThrows("TAR-ERROR", "access lists", sub () { tar.read("a"); });
+                    assertThrows("TAR-ERROR", "access lists", sub () { extractAll(tar, dir + "/x"); });
+                }
+            }
+        }
+        # the size is that of one entry, and what looks like a list in the content of a file is none
+        binary many;
+        for (int i = 0; i < 6; ++i) {
+            many += pax(record(kinds[i % 3], acl(half))) + end("a" + i).substr(0, 1024);
+        }
+        binary nested = pax(record(kinds[0], acl(half))) + solaris(acl(half)) + end() + good + end();
+        many += header("nested", nested.size(), "0") + padded(nested);
+        string text = strmul("999999 SCHILY.acl.access=u::r\n", 10000);
+        many += header("text", text.size(), "0") + padded(text) + end("last");
+        foreach TarFile tar in ((new TarFile(many), new TarFile(gzip(many)))) {
+            assertEq(9, tar.entryCount());
+            assertEq(binary(text), tar.read("text"));
+            assertEq(nested, tar.read("nested"));
+            assertEq(9, tar.readAll().size());
+        }
+    }
+
+    silentTest() {
+        binary plain = archive({"a": 3}, TAR_CM_NONE);
+        binary packed = gzip(plain);
+        assertEq(0, packed[3], "no name, no comment");
+        # returns the archive with a name and a comment in the header of gzip
+        code named = binary sub (int name, int comment) {
+            return packed.substr(0, 3) + <18> + packed.substr(4, 6) + binary(strmul("n", name)) + <00>
+                + binary(strmul("c", comment)) + <00> + packed.substr(10);
+        };
+        string path = newDir() + "/a.gz";
+        int mib = 1024 * 1024;
+        foreach list<auto> i in (((20, 20, True), (100000, 100000, True), (6 * mib, 1, False), (1, 6 * mib, False),
+            (3 * mib, 3 * mib, False))) {
+            binary data = named(i[0], i[1]);
+            writeData(path, data);
+            if (i[2]) {
+                assertEq(binary("aaa"), (new TarFile(data)).read("a"));
+                assertEq(binary("aaa"), (new TarFile(path, "r")).read("a"));
+                continue;
+            }
+            assertThrows("TAR-ERROR", sub () { (new TarFile(data)).entries(); });
+            assertThrows("TAR-ERROR", sub () { (new TarFile(path, "r")).entries(); });
+        }
+        # many parts without content, before the content and after it
+        binary none = gzip(binary());
+        while (none.size() < 6 * mib) {
+            none += none;
+        }
+        foreach binary data in ((none + packed, packed.substr(0) + none)) {
+            assertThrows("TAR-ERROR", "more than 5242880 bytes without content", sub () {
+                (new TarFile(data)).entries();
+            });
+        }
+        assertEq(1, (new TarFile(none.substr(0, gzip(binary()).size() * 100000) + packed)).entryCount());
+    }
+
+    sameNameTest() {
+        TarFile tar(<TarCreateOptions>{"compression_method": TAR_CM_GZIP});
+        tar.add("a", binary("1"), <TarAddOptions>{"mode": 0600, "modified": 2026-01-02Z});
+        tar.addDirectory("d");
+        tar.add("b", binary("b"));
+        tar.add("a", binary("22"));
+        tar.add("ä", binary("333"));
+        tar.addSymlink("l", "a");
+        tar.addHardlink("h", "a");
+        tar.add("a", binary());
+        tar.add("b", binary("bb"));
+        binary data = tar.toData();
+        # returns the names and the contents of all entries, in their order
+        code contents = list<string> sub (binary d) {
+            list<string> rv = ();
+            string dir = newDir();
+            TarFile t(d);
+            # the link is left out, as its target can be deleted
+            list<hash<TarEntryInfo>> l = select t.entries(), $1.name != "h";
+            hash<TarExtractOptions> opts = <TarExtractOptions>{"destination": dir, "exclude": ("h",)};
+            t.extractAll(opts, sub (string name, int current, int total) {
+                hash<TarEntryInfo> info = l[current - 1];
+                assertEq(info.name, name);
+                *string content;
+                if (!info.is_directory && !info.is_symlink && !info.is_hardlink) {
+                    content = File::readTextFile(dir + "/" + name);
+                    assertEq(info.size, content.size(), name);
+                }
+                rv += name + "=" + (content ?? info.type);
+            });
+            return rv;
+        };
+        list<string> all = contents(data);
+        assertEq(("a=1", "b=b", "a=22", "ä=333", "a=", "b=bb"), (select all, $1 =~ /^[abä]=/));
+        assertEq(8, all.size());
+
+        AbstractDataProvider dp = DataProvider::getFactoryObjectFromString("tar/entry/delete");
+        foreach hash<auto> i in ({"b": 7, "a": 6, "ä": 8, "l": 8, "d/": 8}.pairIterator()) {
+            hash<auto> h = dp.doRequest({"archive_data": data, "entry_name": i.key});
+            assertEq((True, i.value), (h.deleted, h.remaining_count), i.key);
+            string start = i.key + "=";
+            assertEq((select all, !$1.equalPartial(start)), contents(h.archive_data), i.key);
+        }
+        assertEq(0600, (new TarFile(dp.doRequest({"archive_data": data, "entry_name": "b"}).archive_data))
+            .entries()[0].mode & 0777);
+
+        tar = new TarFile(data);
+        assertEq({"a": binary("1"), "b": binary("b"), "ä": binary("333")}, tar.readAll());
+        assertEq({"a": binary("1"), "b": binary("b"), "ä": binary("333")}, tar.readAll(latest: False));
+        assertEq({"a": binary(), "b": binary("bb"), "ä": binary("333")}, tar.readAll(NOTHING, True));
+        assertEq({"b": binary("bb")}, tar.readAll("b", True));
+        # what was replaced is not kept
+        binary versions = binary();
+        for (int i = 0; i < 10; ++i) {
+            versions += archive({"a": 100000}, TAR_CM_NONE).substr(0, 512 + 100352);
+        }
+        versions += zeros(1024);
+        assertEq(100000, (new TarFile(versions, limits("max_memory_size", 300000))).readAll(NOTHING, True).a.size());
+        hash<auto> files = DataProvider::getFactoryObjectFromString("tar/data/decompress").doRequest({
+            "archive_data": data,
+        }).files;
+        assertEq((binary(), 0, binary("bb"), 2), (files.a.content, files.a.size, files.b.content, files.b.size));
+
+        # entries of another archive
+        TarFile copy(<TarCreateOptions>{"compression_method": TAR_CM_XZ});
+        copy.add("first", binary("f"));
+        assertEq(4, copy.addEntries(tar, ("a", "b", "none")));
+        assertEq(9, copy.addEntries(source: tar));
+        assertThrows("TAR-ERROR", "same archive", sub () { copy.addEntries(copy); });
+        binary result = copy.toData();
+        assertEq(14, (new TarFile(result)).entryCount());
+        assertThrows("TAR-ERROR", "not open for writing", sub () { tar.addEntries(new TarFile(result)); });
+        copy.close();
+        assertThrows("TAR-ERROR", "closed", sub () { (new TarFile()).addEntries(copy); });
+        assertThrows("TAR-LIMIT-ERROR", sub () {
+            (new TarFile()).addEntries(new TarFile(data, limits("max_entries", 8)));
+        });
+        assertThrows("TAR-ERROR", sub () { (new TarFile()).addEntries(new TarFile(damaged())); });
+    }
+
+    newArchiveTest() {
+        int mib = 1024 * 1024;
+        binary part = zeros(mib);
+        string source = newDir() + "/part";
+        writeData(source, part);
+        # what goes into an archive in memory is counted before it is there
+        TarFile big(<TarCreateOptions>{"compression_method": TAR_CM_GZIP});
+        for (int i = 0; i < 100; ++i) {
+            big.add("a", part);
+        }
+        big.add("b", binary("b"));
+        binary data = big.toData();
+        assertLt(mib, data.size());
+        hash<string, code> calls = {
+            "add": sub (TarFile tar) { tar.add("a", part); },
+            "addFile": sub (TarFile tar) { tar.addFile("a", source); },
+            "addEntries": sub (TarFile tar) { tar.addEntries(new TarFile(data)); },
+            "addSymlink": sub (TarFile tar) { tar.addSymlink("l", "a"); },
+            "addHardlink": sub (TarFile tar) { tar.addHardlink("l", "a"); },
+            "addDirectory": sub (TarFile tar) { tar.addDirectory("d"); },
+            "stream": sub (TarFile tar) {
+                TarOutputStream os = tar.getOutputStream("a");
+                os.write(part);
+                os.close();
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            code call = i.value;
+            int size = i.key =~ /link|Dir/ ? 100000 : 3 * mib;
+            TarFile tar(NOTHING, limits("max_memory_size", size));
+            reached("max_memory_size", size, NOTHING, i.key, sub () {
+                for (int n = 0; n < 1000; ++n) {
+                    call(tar);
+                }
+            });
+            reached("max_memory_size", size, NOTHING, i.key, sub () { tar.toData(); });
+            tar.setLimits(new TarLimits());
+            assertThrows("TAR-ERROR", "not complete", sub () { tar.toData(); });
+            tar.close();
+        }
+        # an entry that is still written counts, too
+        TarFile tar(NOTHING, limits("max_memory_size", 1000));
+        TarOutputStream os = tar.getOutputStream("a");
+        os.write(binary(strmul("a", 600)));
+        reached("max_memory_size", 1000, NOTHING, "stream", sub () { os.write(binary(strmul("a", 600))); });
+        assertThrows("STREAM-CLOSED-ERROR", sub () { os.write(binary("a")); });
+        # what is not returned needs no exception, and toData() knows it also after close()
+        tar.add("a", binary(strmul("a", 600)));
+        tar.close();
+        reached("max_memory_size", 1000, NOTHING, "close", sub () { tar.toData(); });
+
+        # a file has no such limit
+        string path = newDir() + "/a.tar";
+        tar = new TarFile(path, "w", NOTHING, limits("max_memory_size", 1000));
+        tar.add("a", part);
+        os = tar.getOutputStream("b");
+        os.write(part);
+        os.close();
+        tar.close();
+        assertEq((mib, mib), map $1.size, (new TarFile(path, "r")).entries());
+
+        # each entry has its own size, and nothing larger than the limit is made
+        tar = new TarFile(<TarCreateOptions>{"compression_method": TAR_CM_GZIP});
+        tar.add("a", part);
+        for (int i = 0; i < 100; ++i) {
+            tar.add("a", binary());
+        }
+        tar.add("b", binary("b"));
+        AbstractDataProvider dp = DataProvider::getFactoryObjectFromString("tar{max_memory_size=" + (4 * mib)
+            + "}/entry/delete");
+        binary result = dp.doRequest({"archive_data": tar.toData(), "entry_name": "b"}).archive_data;
+        assertEq(1 + 100, (new TarFile(result)).entryCount());
+        assertEq(mib, (map $1.size, (new TarFile(result)).entries())[0]);
+        assertGt(result.size(), 2 * mib);
+        *int before = peak();
+        reached("max_memory_size", 4 * mib, NOTHING, "delete", sub () {
+            dp.doRequest({"archive_data": data, "entry_name": "b"});
+        });
+        if (before) {
+            assertLt(before + 40 * 1024, peak(False));
+        }
+    }
+
+    #! returns the largest size of the process in KiB, or NOTHING if the system has no such number
+    private static *int peak(bool reset = True) {
+        if (PlatformOS != "Linux") {
+            return;
+        }
+        if (reset) {
+            File f();
+            f.open2("/proc/self/clear_refs", O_WRONLY);
+            f.write("5");
+            f.close();
+        }
+        return (File::readTextFile("/proc/self/status") =~ x/VmHWM:\s+([0-9]+)/)[0].toInt();
+    }
+
     cancelTest() {
         string dir = newDir();
         string path = dir + "/a.tar.gz";
@@ -1412,12 +1777,15 @@ public class TarLimitsTest inherits QUnit::Test {
         }
         assertEq(2, tar.entryCount(), "the object can still be used");
 
-        # between two blocks of an entry that is skipped
+        # between two blocks of an entry that is skipped, and of a header
         if (backquote(sprintf("mkfifo %s/pipe && echo ok", dir)) != "ok\n") {
             return;
         }
-        data = archive({"big": 5000000}, TAR_CM_NONE);
-        foreach int i in (xrange(2)) {
+        binary skipped = archive({"big": 5000000}, TAR_CM_NONE);
+        binary headers = extended({"SCHILY.xattr.user.a": strmul("y", 400000)}) + end();
+        foreach list<auto> l in (((skipped, 1000000, False), (skipped, 1000000, True), (headers, 200000, False),
+            (headers, 200000, True))) {
+            data = l[0];
             Counter opened(1);
             Counter done(1);
             string result = "done";
@@ -1436,19 +1804,19 @@ public class TarLimitsTest inherits QUnit::Test {
             opened.waitForZero();
             File f();
             f.open2(dir + "/pipe", O_WRONLY);
-            # when it is written, the reader has begun to skip the data
-            f.write(data.substr(0, 1000000));
-            if (i) {
+            # when it is written, the reader has begun to skip the data, or to read the header
+            f.write(data.substr(0, l[1]));
+            if (l[2]) {
                 cancel_thread(tid);
             }
             try {
-                f.write(data.substr(1000000));
+                f.write(data.substr(l[1]));
             } catch (hash<ExceptionInfo> ex) {
                 # the reader has ended
             }
             f.close();
             done.waitForZero();
-            assertEq(i ? "THREAD-CANCELLED" : "done", result);
+            assertEq(l[2] ? "THREAD-CANCELLED" : "done", result);
         }
     }
 
@@ -1545,8 +1913,9 @@ public class TarLimitsTest inherits QUnit::Test {
         hash<auto> h = DataProvider::getFactoryObjectFromString(options + "data/decompress").doRequest({
             "archive_data": data,
         });
-        assertEq((4, 2, binary("1"), binary("y")), (h.entry_count, h.file_count, h.files.x.content,
-            h.files."d/y".content));
+        # the last file of a name is returned, with its own size and content
+        assertEq((4, 2, binary("22"), 2, binary("y")), (h.entry_count, h.file_count, h.files.x.content,
+            h.files.x.size, h.files."d/y".content));
         h = DataProvider::getFactoryObjectFromString(options + "archive/verify").doRequest({"archive_data": data});
         assertEq((4, 4, True, ()), (h.entry_count, h.total_size, h.valid, h.errors));
         h = DataProvider::getFactoryObjectFromString(options + "entry/delete").doRequest({

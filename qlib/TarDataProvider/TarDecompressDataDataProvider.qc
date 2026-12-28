@@ -85,8 +85,8 @@ public class TarDecompressDataDataProvider inherits TarDataProviderBase {
         TarFile tar(archive_data, limits);
 
         list<hash<TarEntryInfo>> entries = tar.entries();
-        # the archive is read once for all files
-        hash<string, binary> contents = tar.readAll();
+        # the archive is read once for all files; if there are several of the same name, the last one is returned
+        hash<string, binary> contents = tar.readAll(NOTHING, True);
         hash<string, auto> files = {};
 
         foreach hash<TarEntryInfo> entry in (entries) {

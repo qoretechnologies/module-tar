@@ -31,6 +31,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 //! The bytes of an archive in memory
@@ -53,8 +54,20 @@ public:
     //! The size of the headers of one entry, with its long names, its attributes and its map of a sparse file
     static constexpr int64 MaxHeaderSize = 16 * 1024 * 1024;
 
-    //! The memory that libarchive needs for a byte of a header: 48 bytes for each 4 bytes of a map
-    static constexpr int64 HeaderMemory = 12;
+    //! The memory that libarchive needs for a byte of a header, such as 48 bytes for each 4 bytes of a map
+    static constexpr int64 HeaderMemory = 32;
+
+    //! The size of the access lists of one entry
+    /** libarchive compares each entry of a list with all entries before it, so the time grows with the square of the
+        size; it reads a list at once.
+    */
+    static constexpr int64 MaxListSize = 128 * 1024;
+
+    //! The size of the stored data that a compression can have before the next unpacked data
+    /** The blocks of lz4 have up to 4 MiB.  Other data without content, such as the name in the header of gzip, is kept
+        in memory by some versions of libarchive.
+    */
+    static constexpr int64 MaxSilentSize = 5 * 1024 * 1024;
 
     /** @param limits the limits
         @param action what is done, for the message if the call is cancelled
@@ -145,6 +158,8 @@ private:
     //! the position in the archive as it is stored, and its size; INT64_MAX if it is not known
     int64 input_pos = 0;
     int64 input_size = 0;
+    //! the position in the stored archive when the last unpacked data was used
+    int64 unpacked_pos = 0;
     //! what is left of the current unpacked block
     const char* block = nullptr;
     size_t block_size = 0;
@@ -159,6 +174,20 @@ private:
     bool in_header = false;
     //! the position in the unpacked archive before the header
     int64 header_start = 0;
+    //! the same with the data that was skipped
+    int64 header_offset = 0;
+    //! the last bytes that findLists() has seen
+    std::string list_tail;
+    //! the offset in the unpacked archive after them, and the start of the last block
+    int64 list_end = 0;
+    int64 list_block = 0;
+    //! the offsets from which findLists() still has to look for headers and for keys
+    int64 next_header = 0;
+    int64 next_key = 0;
+    //! the offsets and the sizes of what can be an access list
+    std::vector<std::pair<int64, int64>> lists;
+    //! the offsets of what can be a header, and of the next header after it; 0 if it is the last one of its entry
+    std::vector<std::pair<int64, int64>> headers;
     //! the unpacked bytes that the reader of the tar format has got
     int64 delivered = 0;
     //! what was skipped in this way
@@ -191,10 +220,29 @@ private:
     */
     DLLLOCAL la_ssize_t readInput(struct archive* for_archive, const void** ptr);
 
+    //! Sets an error if the compression has too much data without content
+    /** @return 0 for OK, -1 for the error
+    */
+    DLLLOCAL int checkSilent(struct archive* for_archive) const;
+
     //! Returns the next block of the unpacked archive; what was returned before is counted
     /** @return the size, 0 at the end, or ARCHIVE_FATAL for an error or an exception
     */
     DLLLOCAL la_ssize_t readBytes(const void** ptr);
+
+    //! Finds the access lists in the next block of the unpacked archive, before the reader of the tar format gets it
+    /** @param ptr the block
+        @param size its size
+
+        @return 0 for OK, -1 if the lists of the current header are too large (an exception was raised)
+    */
+    DLLLOCAL int findLists(const char* ptr, size_t size);
+
+    //! Finds the access lists in data that is at the given offset in the unpacked archive
+    DLLLOCAL void findListsAt(const char* ptr, size_t size, int64 offset);
+
+    //! Returns the offset at which the last header of the current entry begins; INT64_MAX if it is not known
+    DLLLOCAL int64 findLastHeader() const;
 
     //! Skips data in an archive that is not compressed
     DLLLOCAL la_int64_t skipBytes(la_int64_t size);

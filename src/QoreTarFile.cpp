@@ -145,6 +145,11 @@ public:
         return path;
     }
 
+    //! Returns the path until the file has got its name
+    DLLLOCAL const std::string& getPath() const {
+        return path;
+    }
+
     //! Gives the file its name; returns 0, or -1 with errno
     /** @param target the path
         @param replace true to replace a file, link or empty directory; otherwise it is an error if there is one
@@ -352,7 +357,14 @@ void QoreTarFile::close(ExceptionSink* xsink) {
     }
 
     closed = true;
-    finishWrite(xsink);
+    if (in_memory) {
+        // toData() raises an exception if the archive is not complete
+        ExceptionSink ignored;
+        finishWrite(&ignored);
+        ignored.clear();
+    } else {
+        finishWrite(xsink);
+    }
     if (append_file.reset() && !*xsink) {
         xsink->raiseErrnoException("TAR-ERROR", errno, "failed to write archive '%s'", filepath.c_str());
     }
@@ -365,12 +377,32 @@ int QoreTarFile::finishWrite(ExceptionSink* xsink) {
     }
     int rc = archive_write_close(write_archive);
     if (rc != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write the end of the archive: %s",
-                              get_archive_error(write_archive));
+        raiseWriteError("failed to write the end of the archive", xsink);
     }
     archive_write_free(write_archive);
     write_archive = nullptr;
     return rc == ARCHIVE_OK ? 0 : -1;
+}
+
+// Raises the exception for an error of the write archive
+void QoreTarFile::raiseWriteError(const char* what, ExceptionSink* xsink) const {
+    if (memory_needed) {
+        TarCounter counter(getLimits(), "writing a TAR archive in memory");
+        if (counter.addMemory(memory_needed, nullptr, xsink)) {
+            return;
+        }
+    }
+    xsink->raiseException("TAR-ERROR", "%s: %s", what, write_archive ? get_archive_error(write_archive)
+        : "the archive is not complete");
+}
+
+// Checks if an archive in memory can have more data
+int QoreTarFile::checkMemory(size_t size, ExceptionSink* xsink) const {
+    if (!in_memory) {
+        return 0;
+    }
+    TarCounter counter(getLimits(), "writing a TAR archive in memory");
+    return counter.addMemory(getBuffer()->size(), nullptr, xsink) || counter.addMemory(size, nullptr, xsink) ? -1 : 0;
 }
 
 // Get archive as binary data
@@ -383,6 +415,10 @@ BinaryNode* QoreTarFile::toData(ExceptionSink* xsink) {
 
     // Close write archive to finalize data
     if (finishWrite(xsink)) {
+        return nullptr;
+    }
+    if (memory_needed) {
+        raiseWriteError("failed to return the archive", xsink);
         return nullptr;
     }
 
@@ -555,7 +591,7 @@ void QoreTarFile::openAppend(ExceptionSink* xsink) {
     if (*xsink) {
         return;
     }
-    if (copyEntries(reader, xsink) || replaceContent(xsink)) {
+    if (copyEntries(reader, nullptr, xsink) < 0 || replaceContent(xsink)) {
         archive_write_free(write_archive);
         write_archive = nullptr;
         return;
@@ -604,9 +640,28 @@ static void setEntryNamesNfc(struct archive_entry* entry) {
     }
 }
 
+//! Adds the names in the list as the archive presents them; returns 0, or -1 for an exception
+static int getNames(const QoreListNode* list, std::unordered_set<std::string>& names, ExceptionSink* xsink) {
+    if (!list) {
+        return 0;
+    }
+    ConstListIterator i(list);
+    while (i.next()) {
+        // entry names are stored and compared in UTF-8
+        TempEncodingHelper name(i.getValue().get<const QoreStringNode>(), QCS_UTF8, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        names.insert(tar_nfc(name->c_str()));
+    }
+    return 0;
+}
+
 // Copy entries from an archive to the write archive
-int QoreTarFile::copyEntries(TarReader& reader, ExceptionSink* xsink) {
+int64 QoreTarFile::copyEntries(TarReader& reader, const std::unordered_set<std::string>* without,
+                               ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    int64 copied = 0;
     std::unique_ptr<char[]> buffer(new char[TAR_BUFFER_SIZE]);
     // the new archive is kept in memory until all is copied
     size_t size = 0;
@@ -621,6 +676,10 @@ int QoreTarFile::copyEntries(TarReader& reader, ExceptionSink* xsink) {
         if (qore_check_cancel(xsink, "tar archive copy")) {
             return -1;
         }
+        if (without && without->count(reader.getName())) {
+            continue;
+        }
+        ++copied;
 
         // The names are written as they are presented (in NFC); libarchive normalized the names of pax headers
         // when it read them, to NFD on macOS
@@ -630,8 +689,7 @@ int QoreTarFile::copyEntries(TarReader& reader, ExceptionSink* xsink) {
         // Write header to new archive
         int r = archive_write_header(write_archive, entry);
         if (r != ARCHIVE_OK) {
-            xsink->raiseException("TAR-ERROR", "failed to copy entry header: %s",
-                                  get_archive_error(write_archive));
+            raiseWriteError("failed to copy entry header", xsink);
             return -1;
         }
         if (count()) {
@@ -643,8 +701,7 @@ int QoreTarFile::copyEntries(TarReader& reader, ExceptionSink* xsink) {
             int64 bytes_read;
             while ((bytes_read = reader.read(buffer.get(), TAR_BUFFER_SIZE, xsink)) > 0) {
                 if (archive_write_data(write_archive, buffer.get(), bytes_read) < 0) {
-                    xsink->raiseException("TAR-ERROR", "failed to copy entry data: %s",
-                                          get_archive_error(write_archive));
+                    raiseWriteError("failed to copy entry data", xsink);
                     return -1;
                 }
                 if (count()) {
@@ -656,7 +713,28 @@ int QoreTarFile::copyEntries(TarReader& reader, ExceptionSink* xsink) {
             }
         }
     }
-    return *xsink ? -1 : 0;
+    return *xsink ? -1 : copied;
+}
+
+// Adds the entries of another archive
+int64 QoreTarFile::addEntries(QoreTarFile& source, const QoreListNode* without, ExceptionSink* xsink) {
+    TarUtf8LocaleHelper utf8_locale;
+    if (&source == this) {
+        xsink->raiseException("TAR-ERROR", "the entries of an archive cannot be added to the same archive");
+        return -1;
+    }
+    if (!checkOpen(xsink, true) || !source.checkOpen(xsink, false)) {
+        return -1;
+    }
+    std::unordered_set<std::string> names;
+    if (getNames(without, names, xsink)) {
+        return -1;
+    }
+    TarReader reader(source.getLimits(), "tar archive copy");
+    if (source.openRead(reader, xsink)) {
+        return -1;
+    }
+    return copyEntries(reader, &names, xsink);
 }
 
 // Writes data to the file; returns 0, or -1 with errno
@@ -889,23 +967,15 @@ static bool tar_is_file(struct archive_entry* entry) {
 }
 
 // Reads several files, or all, in one pass
-QoreHashNode* QoreTarFile::readAll(const QoreListNode* names, ExceptionSink* xsink) {
+QoreHashNode* QoreTarFile::readAll(const QoreListNode* names, bool latest, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
 
     std::unordered_set<std::string> wanted;
-    if (names) {
-        ConstListIterator i(names);
-        while (i.next()) {
-            // entry names are stored and compared in UTF-8
-            TempEncodingHelper name(i.getValue().get<const QoreStringNode>(), QCS_UTF8, xsink);
-            if (*xsink) {
-                return nullptr;
-            }
-            wanted.insert(tar_nfc(name->c_str()));
-        }
+    if (getNames(names, wanted, xsink)) {
+        return nullptr;
     }
 
     TarReader reader(getLimits(), "tar archive data read");
@@ -914,17 +984,30 @@ QoreHashNode* QoreTarFile::readAll(const QoreListNode* names, ExceptionSink* xsi
     }
 
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(binaryTypeInfo), xsink);
-    // the first entry of a name counts, as in read()
+    // the first entry of a name counts, as in read(), or the last file
     std::unordered_set<std::string> seen;
     while (reader.next(xsink)) {
         const std::string& name = reader.getName();
-        if ((names && !wanted.count(name)) || seen.count(name)) {
+        if (names && !wanted.count(name)) {
             continue;
         }
-        if (reader.getCounter().addMemory(TarCounter::ItemSize + 2 * (int64)name.size(), name.c_str(), xsink)) {
-            return nullptr;
+        if (seen.count(name)) {
+            if (!latest || !tar_is_file(reader.getEntry())) {
+                continue;
+            }
+            // the older content is released first
+            QoreValue old = h->getKeyValue(name.c_str());
+            if (old.getType() == NT_BINARY) {
+                int64 size = old.get<const BinaryNode>()->size();
+                h->setKeyValue(name.c_str(), new BinaryNode, xsink);
+                reader.getCounter().addMemory(-size, name.c_str(), xsink);
+            }
+        } else {
+            if (reader.getCounter().addMemory(TarCounter::ItemSize + 2 * (int64)name.size(), name.c_str(), xsink)) {
+                return nullptr;
+            }
+            seen.insert(name);
         }
-        seen.insert(name);
         if (tar_is_file(reader.getEntry())) {
             BinaryNode* data = reader.readContent(xsink);
             if (!data) {
@@ -1148,8 +1231,7 @@ void QoreTarFile::add(const char* name, const BinaryNode* data, const QoreHashNo
 
     int r = archive_write_header(write_archive, entry);
     if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write entry header: %s",
-                              get_archive_error(write_archive));
+        raiseWriteError("failed to write entry header", xsink);
         archive_entry_free(entry);
         return;
     }
@@ -1157,8 +1239,7 @@ void QoreTarFile::add(const char* name, const BinaryNode* data, const QoreHashNo
     if (data && data->size() > 0) {
         la_ssize_t written = archive_write_data(write_archive, data->getPtr(), data->size());
         if (written < 0 || (size_t)written != data->size()) {
-            xsink->raiseException("TAR-ERROR", "failed to write entry data: %s",
-                                  get_archive_error(write_archive));
+            raiseWriteError("failed to write entry data", xsink);
         }
     }
 
@@ -1210,8 +1291,7 @@ void QoreTarFile::addFile(const char* name, const char* filepath, const QoreHash
 
     int r = archive_write_header(write_archive, entry.get());
     if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write entry header: %s",
-                              get_archive_error(write_archive));
+        raiseWriteError("failed to write entry header", xsink);
         return;
     }
 
@@ -1231,8 +1311,7 @@ void QoreTarFile::addFile(const char* name, const char* filepath, const QoreHash
                 return;
             }
             if (archive_write_data(write_archive, buffer, bytes_read) < 0) {
-                xsink->raiseException("TAR-ERROR", "failed to write file data: %s",
-                                      get_archive_error(write_archive));
+                raiseWriteError("failed to write file data", xsink);
                 return;
             }
         }
@@ -1265,8 +1344,7 @@ void QoreTarFile::addDirectory(const char* name, const QoreHashNode* opts, Excep
 
     int r = archive_write_header(write_archive, entry);
     if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write directory entry: %s",
-                              get_archive_error(write_archive));
+        raiseWriteError("failed to write directory entry", xsink);
     }
 
     archive_entry_free(entry);
@@ -1293,8 +1371,7 @@ void QoreTarFile::addSymlink(const char* name, const char* target, const QoreHas
 
     int r = archive_write_header(write_archive, entry);
     if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write symlink entry: %s",
-                              get_archive_error(write_archive));
+        raiseWriteError("failed to write symlink entry", xsink);
     }
 
     archive_entry_free(entry);
@@ -1319,8 +1396,7 @@ void QoreTarFile::addHardlink(const char* name, const char* target, const QoreHa
 
     int r = archive_write_header(write_archive, entry);
     if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to write hardlink entry: %s",
-                              get_archive_error(write_archive));
+        raiseWriteError("failed to write hardlink entry", xsink);
     }
 
     archive_entry_free(entry);
@@ -1342,9 +1418,11 @@ int QoreTarFile::writeEntry(TarReader& reader, struct archive* disk, const std::
     TarCounter& counter = reader.getCounter();
     bool is_dir = archive_entry_filetype(entry) == AE_IFDIR;
 
-    if (path.size() >= PATH_MAX) {
-        xsink->raiseException("TAR-ERROR", "failed to extract an entry: its path has " QLLD " bytes, and the system "
-            "allows less than %d", (int64)path.size(), PATH_MAX);
+    // a file is written under another name first, which can be longer; also the directories are only made if it fits
+    size_t size = std::max(path.size(), file ? file->getPath().size() : 0);
+    if (size >= PATH_MAX) {
+        xsink->raiseException("TAR-ERROR", "failed to extract an entry: its path needs " QLLD " bytes, and the system "
+            "allows less than %d", (int64)size, PATH_MAX);
         return -1;
     }
     if (directories.start(path, is_dir, name, counter, xsink)) {
@@ -1952,9 +2030,11 @@ int QoreTarFile::memory_close_callback(struct archive*, void* client_data) {
 }
 
 // Memory write callback
-la_ssize_t QoreTarFile::memory_write_callback(struct archive*, void* client_data, const void* buffer, size_t length) {
+la_ssize_t QoreTarFile::memory_write_callback(struct archive* a, void* client_data, const void* buffer,
+                                              size_t length) {
     TarUtf8LocaleHelper utf8_locale;
     QoreTarFile* self = static_cast<QoreTarFile*>(client_data);
+    int64 allowed = self->getLimits().max_memory_size;
 
     AutoLocker al(self->buffer_lock);
     if (self->memory_buffer.use_count() > 1) {
@@ -1962,6 +2042,13 @@ la_ssize_t QoreTarFile::memory_write_callback(struct archive*, void* client_data
         self->memory_buffer = std::make_shared<TarBuffer>(*self->memory_buffer);
     }
     const char* ptr = static_cast<const char*>(buffer);
+    int64 needed = self->memory_buffer->size() + length;
+    if (needed > allowed || self->memory_needed) {
+        // raiseWriteError() raises the exception
+        self->memory_needed = std::max(needed, self->memory_needed);
+        archive_set_error(a, ENOMEM, "the archive needs too much memory");
+        return ARCHIVE_FATAL;
+    }
     self->memory_buffer->insert(self->memory_buffer->end(), ptr, ptr + length);
 
     return length;

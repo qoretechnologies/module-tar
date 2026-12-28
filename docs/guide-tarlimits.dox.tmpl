@@ -10,12 +10,13 @@
     |!Option|!Default|!What is counted
     |\c max_entries|250000|the entries of an archive, and the directories that are made for their paths
     |\c max_entry_size|1 GiB|the content of one entry that is returned in memory
-    |\c max_memory_size|1 GiB|the content that a call returns in memory, and the names and other information of all entries that it returns or needs
+    |\c max_memory_size|1 GiB|the content that a call returns in memory, and the names and other information of all entries that it returns or needs; also the size of a new archive in memory
     |\c max_total_size|64 GiB|all data that a call unpacks
     |\c max_ratio|200|how many times larger than the whole archive the unpacked data can be; compared only when a call has unpacked more than 8 GiB, so it ends nothing below that
 
     The headers of one entry, with its long names, its attributes and its map of a sparse file, can have 16 MiB; larger
-    ones are refused with \c TAR-ERROR.
+    ones are refused with \c TAR-ERROR. The access lists of one entry can have 128 KiB, and a compressed archive cannot
+    have more than 5 MiB in one piece that unpacks to nothing.
 
     @section tarlimits_set Setting Limits
 
@@ -52,11 +53,13 @@ tar.extractAll(<TarExtractOptions>{"destination": "/dest"});
     - The entries of a compressed archive can only be found by unpacking all that is before them. So a call counts
       all of it, with the headers and the entries that it skips, also if it only lists the archive or reads one entry.
       In an archive without compression, data that is skipped is only counted if it is read.
-    - The headers of an entry can need up to 12 times their size in memory, which is checked with \c max_memory_size
+    - The headers of an entry can need up to 32 times their size in memory, which is checked with \c max_memory_size
       while they are read.
     - A directory that an extraction makes counts for \c max_entries, unless it is an entry itself, and its path for
       \c max_memory_size.
     - An archive that is read from a stream is kept in memory; its size counts for \c max_memory_size.
+    - A new archive in memory is counted while entries are added to it. When it reaches \c max_memory_size, it is not
+      complete and cannot be used.
     - To add entries to an archive file, its old entries are copied in memory when it is opened; the copy counts for
       \c max_memory_size, too.
     - The image of a disk that is nearly empty can be compressed to less than a thousandth of its size. It needs a

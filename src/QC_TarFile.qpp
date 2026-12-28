@@ -547,9 +547,11 @@ binary TarFile::read(string name) [flags=NAMED_ARGS] {
 
     @param names the names of the entries to read; names that are not in the archive are ignored. If it is not given,
     all files are read
+    @param latest if there are several entries of the same name: if this is @ref False "False", the first one counts, as
+    with @ref read(); if it is @ref True "True", the last file counts, as when the archive is extracted
 
     @return the content of the files by their names, in the order of the archive. Directories, links and special files
-    are not in it. If there are several entries of the same name, the first one counts, as with @ref read()
+    are not in it
 
     @par Example:
     @code{.py}
@@ -562,8 +564,8 @@ hash<string, binary> files = tar.readAll(("readme.txt", "src/main.c"));
 
     @since %tar 1.2
 */
-hash<string, binary> TarFile::readAll(*softlist<string> names) [flags=NAMED_ARGS] {
-    return tf->readAll(names, xsink);
+hash<string, binary> TarFile::readAll(*softlist<string> names, bool latest = False) [flags=NAMED_ARGS] {
+    return tf->readAll(names, latest, xsink);
 }
 
 //! Reads the data of all entries, and returns if it is complete
@@ -752,6 +754,34 @@ nothing TarFile::addHardlink(string name, string target, *hash<TarAddOptions> op
         return QoreValue();
     }
     tf->addHardlink(entry_name->c_str(), link_target->c_str(), options, xsink);
+}
+
+//! Adds the entries of another archive to the archive
+/** Each entry is added with its own content and metadata, also if there are several entries of the same name. The other
+    archive is read once from the start to its end.
+
+    @param source the archive to read; its limits apply to what is read
+    @param without the names of entries that are not added
+
+    @return the number of entries that were added
+
+    @par Example:
+    @code{.py}
+TarFile old("archive.tar.gz", "r");
+TarFile new_archive(<TarCreateOptions>{"compression_method": TAR_CM_GZIP});
+new_archive.addEntries(old, "obsolete.txt");
+binary data = new_archive.toData();
+    @endcode
+
+    @throw TAR-ERROR an entry cannot be read or added, the archive is not open for writing, or \a source is the same
+    archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
+
+    @since %tar 1.2
+*/
+int TarFile::addEntries(TarFile[QoreTarFile] source, *softlist<string> without) [flags=NAMED_ARGS] {
+    int64 count = tf->addEntries(**source, without, xsink);
+    return *xsink ? QoreValue() : QoreValue(count);
 }
 
 //! Extracts all entries to a destination directory
