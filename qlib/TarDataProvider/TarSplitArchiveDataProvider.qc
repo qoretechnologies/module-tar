@@ -25,13 +25,14 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Split archive data provider
-public class TarSplitArchiveDataProvider inherits AbstractDataProvider {
+public class TarSplitArchiveDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "split",
             "desc": "Split a TAR archive into multiple fixed-size binary chunks for multi-volume "
                 "storage or transfer",
             "type": "TarSplitArchiveDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -39,12 +40,11 @@ public class TarSplitArchiveDataProvider inherits AbstractDataProvider {
         static TarSplitArchiveResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {

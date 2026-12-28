@@ -25,12 +25,13 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Read file from archive data provider
-public class TarReadFileDataProvider inherits AbstractDataProvider {
+public class TarReadFileDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "read",
             "desc": "Read file contents from a TAR archive without extracting",
             "type": "TarReadFileDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -38,12 +39,11 @@ public class TarReadFileDataProvider inherits AbstractDataProvider {
         static TarReadFileResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -83,9 +83,9 @@ public class TarReadFileDataProvider inherits AbstractDataProvider {
 
         TarFile tar;
         if (archive_data) {
-            tar = new TarFile(archive_data);
+            tar = new TarFile(archive_data, limits);
         } else if (req.archive_path) {
-            tar = new TarFile(req.archive_path, "r");
+            tar = new TarFile(req.archive_path, "r", NOTHING, limits);
         } else {
             throw "TAR-ERROR", "one of 'archive_path', 'archive_data', or 'archive_location' must be provided";
         }

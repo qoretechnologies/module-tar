@@ -25,13 +25,14 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Archive directory data provider
-public class TarArchiveDirectoryDataProvider inherits AbstractDataProvider {
+public class TarArchiveDirectoryDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "archive",
             "desc": "Recursively archive a directory tree into a TAR archive, preserving file "
                 "permissions and optionally following symlinks",
             "type": "TarArchiveDirectoryDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -39,12 +40,11 @@ public class TarArchiveDirectoryDataProvider inherits AbstractDataProvider {
         static TarArchiveDirectoryResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -89,9 +89,9 @@ public class TarArchiveDirectoryDataProvider inherits AbstractDataProvider {
 
         TarFile tar;
         if (req.archive_path) {
-            tar = new TarFile(req.archive_path, "w", create_opts);
+            tar = new TarFile(req.archive_path, "w", create_opts, limits);
         } else {
-            tar = new TarFile(create_opts);
+            tar = new TarFile(create_opts, limits);
         }
 
         # Track counts and visited directories for symlink loop protection

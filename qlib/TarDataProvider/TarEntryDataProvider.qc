@@ -25,22 +25,22 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Entry operations provider
-public class TarEntryDataProvider inherits AbstractDataProvider {
+public class TarEntryDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "entry",
             "desc": "TAR entry operations",
             "type": "TarEntryDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_children": True,
         };
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -53,7 +53,7 @@ public class TarEntryDataProvider inherits AbstractDataProvider {
 
     private *AbstractDataProvider getChildProviderImpl(string name) {
         if (name == "delete") {
-            return new TarDeleteEntryDataProvider(opts);
+            return new TarDeleteEntryDataProvider(limits);
         }
         return NOTHING;
     }

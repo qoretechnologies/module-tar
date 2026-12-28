@@ -13,7 +13,7 @@ Prepare a pinned source bundle with qore-packaging, then build it in the target
 distribution with networking disabled::
 
     python3 tools/packaging.py prepare --repo ../module-tar --ref COMMIT \
-      --name qore-tar-module --version 1.0.0 \
+      --name qore-tar-module --version 1.2.0 \
       --spec qore-tar-module.spec --output work/tar-source
     python3 tools/build-local.py --source work/tar-source \
       --image TARGET_SDK_IMAGE --output results/tar-build --jobs 2

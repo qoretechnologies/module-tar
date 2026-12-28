@@ -43,22 +43,16 @@ string TarInputStream::getName() {
 }
 
 //! Reads data from the stream
-/** @param limit maximum bytes to read
+/** @param limit maximum bytes to read; memory is only taken for data that is there
 
     @return binary data read, or NOTHING at EOF
 
     @throw STREAM-CLOSED-ERROR stream is closed
     @throw TAR-READ-ERROR error reading data
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 *binary TarInputStream::read(int limit) [flags=NAMED_ARGS] {
-    SimpleRefHolder<BinaryNode> data(new BinaryNode());
-    data->preallocate(limit);
-    int64 bytes = tis->read((void*)data->getPtr(), limit, xsink);
-    if (*xsink || bytes <= 0) {
-        return QoreValue();
-    }
-    data->setSize(bytes);
-    return data.release();
+    return tis->readData(limit, xsink);
 }
 
 //! Peeks at the next byte without consuming it
@@ -66,6 +60,7 @@ string TarInputStream::getName() {
 
     @throw STREAM-CLOSED-ERROR stream is closed
     @throw TAR-READ-ERROR error peeking data
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 int TarInputStream::peek() {
     return tis->peek(xsink);

@@ -25,22 +25,22 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Archive operations provider
-public class TarArchiveDataProvider inherits AbstractDataProvider {
+public class TarArchiveDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "archive",
             "desc": "TAR archive operations",
             "type": "TarArchiveDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_children": True,
         };
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -54,25 +54,25 @@ public class TarArchiveDataProvider inherits AbstractDataProvider {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         switch (name) {
             case "create":
-                return new TarCreateArchiveDataProvider(opts);
+                return new TarCreateArchiveDataProvider(limits);
             case "extract":
-                return new TarExtractArchiveDataProvider(opts);
+                return new TarExtractArchiveDataProvider(limits);
             case "list":
-                return new TarListArchiveDataProvider(opts);
+                return new TarListArchiveDataProvider(limits);
             case "info":
-                return new TarArchiveInfoDataProvider(opts);
+                return new TarArchiveInfoDataProvider(limits);
             case "add":
-                return new TarAddFilesDataProvider(opts);
+                return new TarAddFilesDataProvider(limits);
             case "verify":
-                return new TarVerifyArchiveDataProvider(opts);
+                return new TarVerifyArchiveDataProvider(limits);
             case "encrypt":
-                return new TarEncryptArchiveDataProvider(opts);
+                return new TarEncryptArchiveDataProvider(limits);
             case "decrypt":
-                return new TarDecryptArchiveDataProvider(opts);
+                return new TarDecryptArchiveDataProvider(limits);
             case "split":
-                return new TarSplitArchiveDataProvider(opts);
+                return new TarSplitArchiveDataProvider(limits);
             case "join":
-                return new TarJoinArchiveDataProvider(opts);
+                return new TarJoinArchiveDataProvider(limits);
         }
         return NOTHING;
     }

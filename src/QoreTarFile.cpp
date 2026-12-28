@@ -31,9 +31,16 @@
 #include "QC_TarOutputStream.h"
 
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <unistd.h>
+#include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <algorithm>
 #include <memory>
+#include <unordered_map>
+#include <unordered_set>
 #include <fnmatch.h>
 
 // RAII wrapper for FILE*
@@ -102,11 +109,154 @@ static bool isPathSafe(const char* path) {
 // Buffer size for reading/writing
 #define TAR_BUFFER_SIZE 65536
 
+//! The memory that the information of an entry needs, without its names
+static constexpr int64 TarInfoSize = 2048;
+
+//! A new name for a file in a directory until the file is complete
+/** @param dir the directory with a slash at its end, or empty
+*/
+static std::string tar_new_name(const std::string& dir) {
+    static std::atomic<unsigned> sequence{0};
+    struct timespec now = {};
+    clock_gettime(CLOCK_REALTIME, &now);
+    char buf[80];
+    snprintf(buf, sizeof(buf), ".qore-tar-%lx-%x-%lx", (unsigned long)getpid(), ++sequence,
+        (unsigned long)now.tv_nsec);
+    return dir + buf;
+}
+
+//! Removes a file with the object, unless it has got its name
+class TarNewFile {
+public:
+    TarNewFile() = default;
+    TarNewFile(const TarNewFile&) = delete;
+    TarNewFile& operator=(const TarNewFile&) = delete;
+
+    DLLLOCAL ~TarNewFile() {
+        if (!path.empty()) {
+            unlink(path.c_str());
+        }
+    }
+
+    //! Sets a new path next to the given one, and returns it
+    DLLLOCAL const std::string& create(const std::string& target) {
+        size_t pos = target.rfind('/');
+        path = tar_new_name(pos == std::string::npos ? std::string() : target.substr(0, pos + 1));
+        return path;
+    }
+
+    //! Gives the file its name; returns 0, or -1 with errno
+    /** @param target the path
+        @param replace true to replace a file, link or empty directory; otherwise it is an error if there is one
+    */
+    DLLLOCAL int commit(const std::string& target, bool replace) {
+        if (!replace) {
+            if (!link(path.c_str(), target.c_str())) {
+                // the destructor removes the other name
+                return 0;
+            }
+            struct stat st;
+            if (errno == EEXIST || !lstat(target.c_str(), &st)) {
+                errno = EEXIST;
+                return -1;
+            }
+            // the file system has no hard links
+        }
+        if (rename(path.c_str(), target.c_str())
+            && (errno != EISDIR || rmdir(target.c_str()) || rename(path.c_str(), target.c_str()))) {
+            return -1;
+        }
+        path.clear();
+        return 0;
+    }
+
+private:
+    std::string path;
+};
+
+//! Finds the directories that libarchive makes for a path
+class TarDirectories {
+public:
+    /** @param make true if missing parents of a path are made
+    */
+    DLLLOCAL explicit TarDirectories(bool make) : make(make) {
+    }
+
+    //! Sets the path that is written next, and counts the directories that will be made for it
+    /** @param path the path; it is shorter than PATH_MAX
+        @param self true if the path is a directory, too; the entry itself is counted already
+        @param entry the name of the entry
+
+        @return 0 for OK, -1 for an exception
+    */
+    DLLLOCAL int start(const std::string& path, bool self, const char* entry, TarCounter& counter,
+                       ExceptionSink* xsink) {
+        missing.clear();
+        dir = path;
+        while (dir.size() > 1 && dir.back() == '/') {
+            dir.pop_back();
+        }
+        // the parents are found from the end, so each one is the start of the path
+        std::string parent = dir;
+        int64 count = 0;
+        int64 size = 0;
+        while (true) {
+            if (self) {
+                struct stat st;
+                if (known.count(parent) || !lstat(parent.c_str(), &st) || (errno != ENOENT && errno != ENOTDIR)) {
+                    break;
+                }
+                if (parent.size() < dir.size()) {
+                    ++count;
+                    size += parent.size();
+                }
+                missing.push_back(parent.size());
+            }
+            self = true;
+            size_t pos = make ? parent.rfind('/') : std::string::npos;
+            if (pos == std::string::npos) {
+                break;
+            }
+            while (pos && parent[pos - 1] == '/') {
+                --pos;
+            }
+            if (!pos) {
+                break;
+            }
+            parent.resize(pos);
+        }
+        return count ? counter.addDirectories(count, size, entry, xsink) : 0;
+    }
+
+    //! Notes the directories that were made since start()
+    DLLLOCAL void finish(TarCounter& counter) {
+        for (auto i = missing.rbegin(); i != missing.rend(); ++i) {
+            struct stat st;
+            std::string made = dir.substr(0, *i);
+            if (!lstat(made.c_str(), &st)) {
+                counter.addWritten(made);
+                known.insert(made);
+            }
+        }
+        missing.clear();
+    }
+
+private:
+    //! directories that were made, so they are not looked for again
+    std::unordered_set<std::string> known;
+    const bool make;
+    //! the path that is written
+    std::string dir;
+    //! the lengths of the directories in it that are not there
+    std::vector<size_t> missing;
+};
+
 // Constructor for file-based archive
-QoreTarFile::QoreTarFile(const char* path, TarMode mode, int compression_method, int format, ExceptionSink* xsink)
-    : filepath(path), mode(mode), read_archive(nullptr), write_archive(nullptr),
+QoreTarFile::QoreTarFile(const char* path, TarMode mode, int compression_method, int format, const TarLimitValues& limits,
+                         ExceptionSink* xsink)
+    : filepath(path), mode(mode), write_archive(nullptr),
       compression_method(compression_method), compression_level(-1), format(format), in_memory(false), closed(false),
-      memory_pos(0), input_stream(nullptr), output_stream(nullptr) {
+      limits(limits), input_stream(nullptr), output_stream(nullptr) {
     TarUtf8LocaleHelper utf8_locale;
 
     // Auto-detect compression from filename if not specified
@@ -115,7 +265,7 @@ QoreTarFile::QoreTarFile(const char* path, TarMode mode, int compression_method,
     }
 
     if (mode == TAR_MODE_READ) {
-        openRead(xsink);
+        checkRead(xsink);
     } else if (mode == TAR_MODE_APPEND) {
         openAppend(xsink);
     } else {
@@ -124,51 +274,51 @@ QoreTarFile::QoreTarFile(const char* path, TarMode mode, int compression_method,
 }
 
 // Constructor for in-memory archive (from binary data)
-QoreTarFile::QoreTarFile(const BinaryNode* data, ExceptionSink* xsink)
-    : mode(TAR_MODE_READ), read_archive(nullptr), write_archive(nullptr),
+QoreTarFile::QoreTarFile(const BinaryNode* data, const TarLimitValues& limits, ExceptionSink* xsink)
+    : mode(TAR_MODE_READ), write_archive(nullptr),
       compression_method(TAR_CM_NONE), compression_level(-1), format(TAR_FORMAT_PAX), in_memory(true), closed(false),
-      memory_pos(0), input_stream(nullptr), output_stream(nullptr) {
+      limits(limits), input_stream(nullptr), output_stream(nullptr) {
     TarUtf8LocaleHelper utf8_locale;
 
     if (data && data->size() > 0) {
-        memory_buffer.resize(data->size());
-        memcpy(memory_buffer.data(), data->getPtr(), data->size());
+        const char* ptr = static_cast<const char*>(data->getPtr());
+        memory_buffer->assign(ptr, ptr + data->size());
     }
-    openRead(xsink);
+    checkRead(xsink);
 }
 
 // Constructor for new in-memory archive
-QoreTarFile::QoreTarFile(int compression_method, int format, ExceptionSink* xsink)
-    : mode(TAR_MODE_WRITE), read_archive(nullptr), write_archive(nullptr),
+QoreTarFile::QoreTarFile(int compression_method, int format, const TarLimitValues& limits,
+                         ExceptionSink* xsink)
+    : mode(TAR_MODE_WRITE), write_archive(nullptr),
       compression_method(compression_method >= 0 ? compression_method : TAR_CM_NONE),
       compression_level(-1), format(format >= 0 ? format : TAR_FORMAT_PAX), in_memory(true), closed(false),
-      memory_pos(0), input_stream(nullptr), output_stream(nullptr) {
+      limits(limits), input_stream(nullptr), output_stream(nullptr) {
     TarUtf8LocaleHelper utf8_locale;
 
     openWrite(xsink);
 }
 
 // Constructor for stream-based reading
-QoreTarFile::QoreTarFile(InputStream* input, ExceptionSink* xsink)
-    : mode(TAR_MODE_READ), read_archive(nullptr), write_archive(nullptr),
+QoreTarFile::QoreTarFile(InputStream* input, const TarLimitValues& limits, ExceptionSink* xsink)
+    : mode(TAR_MODE_READ), write_archive(nullptr),
       compression_method(TAR_CM_NONE), compression_level(-1), format(TAR_FORMAT_PAX), in_memory(false), closed(false),
-      memory_pos(0), input_stream(input), output_stream(nullptr) {
+      limits(limits), input_stream(input), output_stream(nullptr) {
     TarUtf8LocaleHelper utf8_locale;
 
     if (input) {
         input->ref();
     }
-    // NOTE: don't call openRead() here; defer to first use via reopenRead()
-    // Opening and then closing the libarchive reader consumes stream data,
-    // making the stream unusable for a subsequent reopenRead() call
+    // the stream is read by the first call that needs the archive; see openRead()
 }
 
 // Constructor for stream-based writing
-QoreTarFile::QoreTarFile(OutputStream* output, int compression_method, int format, ExceptionSink* xsink)
-    : mode(TAR_MODE_WRITE), read_archive(nullptr), write_archive(nullptr),
+QoreTarFile::QoreTarFile(OutputStream* output, int compression_method, int format, const TarLimitValues& limits,
+                         ExceptionSink* xsink)
+    : mode(TAR_MODE_WRITE), write_archive(nullptr),
       compression_method(compression_method >= 0 ? compression_method : TAR_CM_NONE),
       compression_level(-1), format(format >= 0 ? format : TAR_FORMAT_PAX), in_memory(false), closed(false),
-      memory_pos(0), input_stream(nullptr), output_stream(output) {
+      limits(limits), input_stream(nullptr), output_stream(output) {
     TarUtf8LocaleHelper utf8_locale;
 
     if (output) {
@@ -201,14 +351,11 @@ void QoreTarFile::close(ExceptionSink* xsink) {
         return;
     }
 
-    if (read_archive) {
-        archive_read_close(read_archive);
-        archive_read_free(read_archive);
-        read_archive = nullptr;
-    }
-
     closed = true;
     finishWrite(xsink);
+    if (append_file.reset() && !*xsink) {
+        xsink->raiseErrnoException("TAR-ERROR", errno, "failed to write archive '%s'", filepath.c_str());
+    }
 }
 
 // Writes the end of the archive
@@ -239,60 +386,77 @@ BinaryNode* QoreTarFile::toData(ExceptionSink* xsink) {
         return nullptr;
     }
 
-    if (memory_buffer.empty()) {
-        return new BinaryNode();
+    std::shared_ptr<const TarBuffer> data = getBuffer();
+    TarCounter counter(getLimits(), "returning TAR archive data");
+    if (counter.addMemory(data->size(), nullptr, xsink)) {
+        return nullptr;
     }
 
     // Create a copy of the data - BinaryNode takes ownership of passed memory
     BinaryNode* result = new BinaryNode();
-    result->append(memory_buffer.data(), memory_buffer.size());
+    if (!data->empty()) {
+        result->append(data->data(), data->size());
+    }
     return result;
 }
 
-// Open for reading
-void QoreTarFile::openRead(ExceptionSink* xsink) {
-    TarUtf8LocaleHelper utf8_locale;
+// Reads the input stream into memory: it can be read only once
+int QoreTarFile::readStream(ExceptionSink* xsink) {
+    TarCounter counter(getLimits(), "reading a TAR archive from a stream");
+    std::vector<char> buf(TAR_BUFFER_SIZE);
+    // after an exception, the next call goes on
+    if (counter.addMemory(memory_buffer->size(), nullptr, xsink)) {
+        return -1;
+    }
+    while (true) {
+        if (qore_check_cancel(xsink, "reading a TAR archive from a stream")) {
+            return -1;
+        }
+        int64 bytes = input_stream->read(buf.data(), TAR_BUFFER_SIZE, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        if (bytes <= 0) {
+            break;
+        }
+        // nobody else has the buffer yet
+        memory_buffer->insert(memory_buffer->end(), buf.data(), buf.data() + bytes);
+        if (counter.addMemory(bytes, nullptr, xsink)) {
+            return -1;
+        }
+    }
+    in_memory = true;
+    input_stream->deref(xsink);
+    input_stream = nullptr;
+    return *xsink ? -1 : 0;
+}
+
+// Opens the archive for a call
+int QoreTarFile::openRead(TarReader& reader, ExceptionSink* xsink) {
+    if (input_stream && readStream(xsink)) {
+        return -1;
+    }
+    if (in_memory) {
+        return reader.open(getBuffer(), xsink);
+    }
     // check filesystem sandbox access before opening file for reading
-    if (!in_memory && !input_stream && !filepath.empty()) {
+    if (!filepath.empty()) {
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh && !smh->checkFilesystemAccess(filepath.c_str(), QSEC_READ, xsink)) {
-            return;
+            return -1;
         }
     }
+    return reader.open(filepath.c_str(), xsink);
+}
 
-    read_archive = archive_read_new();
-    if (!read_archive) {
-        xsink->raiseException("TAR-ERROR", "failed to create archive reader");
-        return;
-    }
-
-    // Support all formats and compression filters
-    archive_read_support_format_all(read_archive);
-    archive_read_support_filter_all(read_archive);
-
-    int r;
-    if (in_memory) {
-        if (memory_buffer.empty()) {
-            // Empty archive, nothing to read
-            return;
-        }
-        r = archive_read_open_memory(read_archive, memory_buffer.data(), memory_buffer.size());
-    } else if (input_stream) {
-        r = archive_read_open(read_archive, this, nullptr, stream_read_callback, stream_close_callback);
-    } else {
-        r = archive_read_open_filename(read_archive, filepath.c_str(), TAR_BUFFER_SIZE);
-    }
-
-    if (r != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to open archive for reading: %s",
-                              get_archive_error(read_archive));
-        archive_read_free(read_archive);
-        read_archive = nullptr;
-    }
+// Checks if the archive can be opened for reading
+void QoreTarFile::checkRead(ExceptionSink* xsink) {
+    TarReader reader(getLimits(), "opening a TAR archive");
+    readable = !openRead(reader, xsink);
 }
 
 // Open for writing
-void QoreTarFile::openWrite(ExceptionSink* xsink) {
+void QoreTarFile::openWrite(ExceptionSink* xsink, bool append) {
     TarUtf8LocaleHelper utf8_locale;
     // check filesystem sandbox access before opening file for writing
     if (!in_memory && !output_stream && !filepath.empty()) {
@@ -335,6 +499,10 @@ void QoreTarFile::openWrite(ExceptionSink* xsink) {
         r = archive_write_open(write_archive, this, nullptr, memory_write_callback, memory_close_callback);
     } else if (output_stream) {
         r = archive_write_open(write_archive, this, nullptr, stream_write_callback, stream_close_callback);
+    } else if (append) {
+        // no padding at the end, as in other files
+        archive_write_set_bytes_in_last_block(write_archive, 1);
+        r = archive_write_open(write_archive, this, nullptr, append_write_callback, stream_close_callback);
     } else {
         r = archive_write_open_filename(write_archive, filepath.c_str());
     }
@@ -352,8 +520,8 @@ void QoreTarFile::openAppend(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
     // For append mode, we need to:
     // 1. Read the existing archive
-    // 2. Create a temporary write archive
-    // 3. Copy all existing entries
+    // 2. Copy all existing entries to a new archive in memory
+    // 3. Replace the content of the file; it stays as it is if one of the steps before raises an exception
     // 4. Then allow new entries to be added
 
     // check filesystem sandbox access for both reading and writing
@@ -373,52 +541,25 @@ void QoreTarFile::openAppend(ExceptionSink* xsink) {
         return;
     }
 
-    // Read existing archive into memory
-    std::vector<char> existing_data;
-    FileHandle fp(fopen(filepath.c_str(), "rb"));
-    if (!fp) {
-        xsink->raiseException("TAR-ERROR", "failed to open archive for reading: %s", strerror(errno));
+    // there is nothing to copy, and nothing to replace
+    if (!S_ISREG(st.st_mode)) {
+        openWrite(xsink);
         return;
     }
 
-    existing_data.resize(st.st_size);
-    if (fread(existing_data.data(), 1, st.st_size, fp.get()) != (size_t)st.st_size) {
-        xsink->raiseException("TAR-ERROR", "failed to read existing archive");
+    TarReader reader(getLimits(), "tar archive copy");
+    if (reader.open(filepath.c_str(), xsink)) {
         return;
     }
-
-    // Open read archive from memory
-    read_archive = archive_read_new();
-    if (!read_archive) {
-        xsink->raiseException("TAR-ERROR", "failed to create archive reader");
-        return;
-    }
-
-    archive_read_support_format_all(read_archive);
-    archive_read_support_filter_all(read_archive);
-
-    if (archive_read_open_memory(read_archive, existing_data.data(), existing_data.size()) != ARCHIVE_OK) {
-        xsink->raiseException("TAR-ERROR", "failed to open existing archive: %s",
-                              get_archive_error(read_archive));
-        archive_read_free(read_archive);
-        read_archive = nullptr;
-        return;
-    }
-
-    // Open write archive to the same file (will overwrite)
-    openWrite(xsink);
+    openWrite(xsink, true);
     if (*xsink) {
-        archive_read_free(read_archive);
-        read_archive = nullptr;
         return;
     }
-
-    // Copy all existing entries
-    copyEntries(xsink);
-
-    // Close read archive - we're done with it
-    archive_read_free(read_archive);
-    read_archive = nullptr;
+    if (copyEntries(reader, xsink) || replaceContent(xsink)) {
+        archive_write_free(write_archive);
+        write_archive = nullptr;
+        return;
+    }
 
     // Now the write archive is ready for new entries
     // Mode stays as APPEND so we know we're in append mode
@@ -463,24 +604,27 @@ static void setEntryNamesNfc(struct archive_entry* entry) {
     }
 }
 
-// Copy entries from read archive to write archive
-void QoreTarFile::copyEntries(ExceptionSink* xsink) {
+// Copy entries from an archive to the write archive
+int QoreTarFile::copyEntries(TarReader& reader, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
-    if (!read_archive || !write_archive) {
-        return;
-    }
+    std::unique_ptr<char[]> buffer(new char[TAR_BUFFER_SIZE]);
+    // the new archive is kept in memory until all is copied
+    size_t size = 0;
+    auto count = [&] () -> int {
+        size_t added = append_buffer.size() - size;
+        size = append_buffer.size();
+        return reader.getCounter().addMemory(added, reader.getName().c_str(), xsink);
+    };
 
-    struct archive_entry* entry;
-    char buffer[TAR_BUFFER_SIZE];
-
-    while (nextHeader(entry, xsink)) {
+    while (reader.next(xsink)) {
         // check for interrupt during entry copy
         if (qore_check_cancel(xsink, "tar archive copy")) {
-            return;
+            return -1;
         }
 
         // The names are written as they are presented (in NFC); libarchive normalized the names of pax headers
         // when it read them, to NFD on macOS
+        struct archive_entry* entry = reader.getEntry();
         setEntryNamesNfc(entry);
 
         // Write header to new archive
@@ -488,26 +632,58 @@ void QoreTarFile::copyEntries(ExceptionSink* xsink) {
         if (r != ARCHIVE_OK) {
             xsink->raiseException("TAR-ERROR", "failed to copy entry header: %s",
                                   get_archive_error(write_archive));
-            return;
+            return -1;
+        }
+        if (count()) {
+            return -1;
         }
 
         // Copy data if this is a regular file with content
         if (archive_entry_size(entry) > 0) {
-            la_ssize_t bytes_read;
-            while ((bytes_read = archive_read_data(read_archive, buffer, sizeof(buffer))) > 0) {
-                if (archive_write_data(write_archive, buffer, bytes_read) < 0) {
+            int64 bytes_read;
+            while ((bytes_read = reader.read(buffer.get(), TAR_BUFFER_SIZE, xsink)) > 0) {
+                if (archive_write_data(write_archive, buffer.get(), bytes_read) < 0) {
                     xsink->raiseException("TAR-ERROR", "failed to copy entry data: %s",
                                           get_archive_error(write_archive));
-                    return;
+                    return -1;
+                }
+                if (count()) {
+                    return -1;
                 }
             }
             if (bytes_read < 0) {
-                xsink->raiseException("TAR-ERROR", "failed to read entry data: %s",
-                                      get_archive_error(read_archive));
-                return;
+                return -1;
             }
         }
     }
+    return *xsink ? -1 : 0;
+}
+
+// Writes data to the file; returns 0, or -1 with errno
+static int tar_write(int fd, const char* ptr, size_t size) {
+    while (size) {
+        ssize_t rc = write(fd, ptr, size);
+        if (rc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        ptr += rc;
+        size -= rc;
+    }
+    return 0;
+}
+
+// Replaces the content of the archive file with the copied entries; the file itself, its owner and its mode stay
+int QoreTarFile::replaceContent(ExceptionSink* xsink) {
+    append_file.reset(open(filepath.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC));
+    if (append_file.get() < 0 || tar_write(append_file.get(), append_buffer.data(), append_buffer.size())) {
+        xsink->raiseErrnoException("TAR-ERROR", errno, "failed to write archive '%s'", filepath.c_str());
+        return -1;
+    }
+    TarBuffer().swap(append_buffer);
+    return 0;
 }
 
 // Setup compression filter
@@ -567,73 +743,6 @@ void QoreTarFile::setupCompressionFilter(ExceptionSink* xsink) {
     }
 }
 
-// Reopen archive for reading
-// Reads the next entry header of the open read archive
-/* libarchive reports a header it could only partly read (for example, a name it cannot convert) as
-   ARCHIVE_WARN, a damaged header it skipped while looking for the next one as ARCHIVE_RETRY, and a damaged
-   archive as ARCHIVE_FAILED or ARCHIVE_FATAL.  Stopping at such a header without an error silently truncated
-   entry listings, lookups and extraction: an archive with an unreadable entry looked complete without it.
-   An entry read with a warning is used only when its name is readable; every other result except the end of
-   the archive raises an exception.
-*/
-bool QoreTarFile::nextHeader(struct archive_entry*& entry, ExceptionSink* xsink) {
-    int r = archive_read_next_header(read_archive, &entry);
-    switch (r) {
-        case ARCHIVE_OK:
-            return true;
-        case ARCHIVE_EOF:
-            return false;
-        case ARCHIVE_WARN: {
-            const char* name = tar_entry_pathname_raw(entry);
-            if (name && *name) {
-                return true;
-            }
-            xsink->raiseException("TAR-ERROR", "cannot read the name of an archive entry: %s",
-                                  get_archive_error(read_archive));
-            return false;
-        }
-        case ARCHIVE_RETRY:
-            xsink->raiseException("TAR-ERROR", "damaged archive entry header: %s", get_archive_error(read_archive));
-            return false;
-        default:
-            xsink->raiseException("TAR-ERROR", "cannot read an archive entry header: %s",
-                                  get_archive_error(read_archive));
-            return false;
-    }
-}
-
-void QoreTarFile::reopenRead(ExceptionSink* xsink) {
-    TarUtf8LocaleHelper utf8_locale;
-    // For stream-based reading: buffer the entire stream into memory on first pass
-    // so subsequent reopenRead calls can re-read from the buffer (streams are not seekable)
-    if (input_stream && memory_buffer.empty()) {
-        // First pass: read entire stream into memory_buffer
-        std::vector<char> buf(TAR_BUFFER_SIZE);
-        while (true) {
-            int64 bytes = input_stream->read(buf.data(), TAR_BUFFER_SIZE, xsink);
-            if (*xsink) {
-                return;
-            }
-            if (bytes <= 0) {
-                break;
-            }
-            memory_buffer.insert(memory_buffer.end(), buf.data(), buf.data() + bytes);
-        }
-        // Switch to in-memory mode so openRead uses memory_buffer
-        in_memory = true;
-        input_stream->deref(xsink);
-        input_stream = nullptr;
-    }
-
-    if (read_archive) {
-        archive_read_close(read_archive);
-        archive_read_free(read_archive);
-        read_archive = nullptr;
-    }
-    memory_pos = 0;
-    openRead(xsink);
-}
-
 // Check archive is open
 bool QoreTarFile::checkOpen(ExceptionSink* xsink, bool forWrite) {
     TarUtf8LocaleHelper utf8_locale;
@@ -648,7 +757,7 @@ bool QoreTarFile::checkOpen(ExceptionSink* xsink, bool forWrite) {
             return false;
         }
     } else {
-        if (!read_archive && !in_memory && !input_stream) {
+        if (!readable && !in_memory && !input_stream) {
             xsink->raiseException("TAR-ERROR", "archive is not open for reading");
             return false;
         }
@@ -664,32 +773,40 @@ QoreListNode* QoreTarFile::entries(ExceptionSink* xsink) {
         return nullptr;
     }
 
-    // Reopen to read from beginning
-    reopenRead(xsink);
-    if (*xsink) {
+    TarReader reader(getLimits(), "tar archive entry enumeration");
+    if (openRead(reader, xsink)) {
         return nullptr;
     }
 
     ReferenceHolder<QoreListNode> list(new QoreListNode(hashdeclTarEntryInfo->getTypeInfo()), xsink);
-
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
-        // check for interrupt during entry enumeration
-        if (qore_check_cancel(xsink, "tar archive entry enumeration")) {
+    while (reader.next(xsink)) {
+        if (reader.getCounter().addMemory(getInfoSize(reader), reader.getName().c_str(), xsink)) {
             return nullptr;
         }
-        QoreHashNode* info = createEntryInfo(entry, xsink);
+        QoreHashNode* info = createEntryInfo(reader.getEntry(), xsink);
         if (*xsink) {
             return nullptr;
         }
         list->push(info, xsink);
-        archive_read_data_skip(read_archive);
     }
 
     if (*xsink) {
         return nullptr;
     }
     return list.release();
+}
+
+// Returns the memory for the information of the current entry
+int64 QoreTarFile::getInfoSize(const TarReader& reader) {
+    struct archive_entry* entry = reader.getEntry();
+    int64 size = TarInfoSize + reader.getName().size();
+    for (const char* str : {tar_entry_symlink_raw(entry), tar_entry_hardlink_raw(entry),
+            archive_entry_uname_utf8(entry), archive_entry_gname_utf8(entry)}) {
+        if (str) {
+            size += strlen(str);
+        }
+    }
+    return size;
 }
 
 // Get number of entries
@@ -699,16 +816,14 @@ int64 QoreTarFile::count(ExceptionSink* xsink) {
         return -1;
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
+    TarReader reader(getLimits(), "counting TAR archive entries");
+    if (openRead(reader, xsink)) {
         return -1;
     }
 
     int64 count = 0;
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
+    while (reader.next(xsink)) {
         count++;
-        archive_read_data_skip(read_archive);
     }
 
     return *xsink ? -1 : count;
@@ -721,22 +836,9 @@ bool QoreTarFile::hasEntry(const char* name, ExceptionSink* xsink) {
         return false;
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
-        return false;
-    }
-
     // names are compared in NFC, so that a name can be looked up in either form
-    std::string key = tar_nfc(name);
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
-        if (tar_entry_pathname(entry) == key) {
-            return true;
-        }
-        archive_read_data_skip(read_archive);
-    }
-
-    return false;
+    TarReader reader(getLimits(), "looking for a TAR archive entry");
+    return !openRead(reader, xsink) && reader.find(tar_nfc(name), xsink);
 }
 
 // Get entry info
@@ -746,22 +848,12 @@ QoreHashNode* QoreTarFile::getEntry(const char* name, ExceptionSink* xsink) {
         return nullptr;
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
+    // names are compared in NFC, so that a name can be looked up in either form
+    TarReader reader(getLimits(), "looking for a TAR archive entry");
+    if (openRead(reader, xsink) || !reader.find(tar_nfc(name), xsink)) {
         return nullptr;
     }
-
-    // names are compared in NFC, so that a name can be looked up in either form
-    std::string key = tar_nfc(name);
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
-        if (tar_entry_pathname(entry) == key) {
-            return createEntryInfo(entry, xsink);
-        }
-        archive_read_data_skip(read_archive);
-    }
-
-    return nullptr;  // Entry not found
+    return createEntryInfo(reader.getEntry(), xsink);
 }
 
 // Read entry as binary data
@@ -771,49 +863,155 @@ BinaryNode* QoreTarFile::read(const char* name, ExceptionSink* xsink) {
         return nullptr;
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
+    TarReader reader(getLimits(), "tar archive data read");
+    if (openRead(reader, xsink) || findEx(reader, name, xsink)) {
         return nullptr;
     }
+    return reader.readContent(xsink);
+}
 
+// Goes to the first entry with the given name
+int QoreTarFile::findEx(TarReader& reader, const char* name, ExceptionSink* xsink) {
     // names are compared in NFC, so that a name can be looked up in either form
-    std::string key = tar_nfc(name);
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
-        if (tar_entry_pathname(entry) == key) {
-            int64 size = archive_entry_size(entry);
-            if (size <= 0) {
-                return new BinaryNode();
-            }
-
-            SimpleRefHolder<BinaryNode> data(new BinaryNode());
-            // Note: don't use preallocate() as it sets size, not just capacity
-
-            char buffer[TAR_BUFFER_SIZE];
-            la_ssize_t bytes_read;
-            while ((bytes_read = archive_read_data(read_archive, buffer, sizeof(buffer))) > 0) {
-                // check for interrupt during data read
-                if (qore_check_cancel(xsink, "tar archive data read")) {
-                    return nullptr;
-                }
-                data->append(buffer, bytes_read);
-            }
-
-            if (bytes_read < 0) {
-                xsink->raiseException("TAR-ERROR", "failed to read entry data: %s",
-                                      get_archive_error(read_archive));
-                return nullptr;
-            }
-
-            return data.release();
-        }
-        archive_read_data_skip(read_archive);
+    if (reader.find(tar_nfc(name), xsink)) {
+        return 0;
     }
-
     if (!*xsink) {
         xsink->raiseException("TAR-ERROR", "entry '%s' not found", name);
     }
-    return nullptr;
+    return -1;
+}
+
+// Returns true if an entry is a file with its own content
+static bool tar_is_file(struct archive_entry* entry) {
+    const char* target = tar_entry_hardlink_raw(entry);
+    return archive_entry_filetype(entry) == AE_IFREG && !(target && *target);
+}
+
+// Reads several files, or all, in one pass
+QoreHashNode* QoreTarFile::readAll(const QoreListNode* names, ExceptionSink* xsink) {
+    TarUtf8LocaleHelper utf8_locale;
+    if (!checkOpen(xsink, false)) {
+        return nullptr;
+    }
+
+    std::unordered_set<std::string> wanted;
+    if (names) {
+        ConstListIterator i(names);
+        while (i.next()) {
+            // entry names are stored and compared in UTF-8
+            TempEncodingHelper name(i.getValue().get<const QoreStringNode>(), QCS_UTF8, xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+            wanted.insert(tar_nfc(name->c_str()));
+        }
+    }
+
+    TarReader reader(getLimits(), "tar archive data read");
+    if (openRead(reader, xsink)) {
+        return nullptr;
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(binaryTypeInfo), xsink);
+    // the first entry of a name counts, as in read()
+    std::unordered_set<std::string> seen;
+    while (reader.next(xsink)) {
+        const std::string& name = reader.getName();
+        if ((names && !wanted.count(name)) || seen.count(name)) {
+            continue;
+        }
+        if (reader.getCounter().addMemory(TarCounter::ItemSize + 2 * (int64)name.size(), name.c_str(), xsink)) {
+            return nullptr;
+        }
+        seen.insert(name);
+        if (tar_is_file(reader.getEntry())) {
+            BinaryNode* data = reader.readContent(xsink);
+            if (!data) {
+                return nullptr;
+            }
+            h->setKeyValue(name.c_str(), data, xsink);
+        }
+    }
+    return *xsink ? nullptr : h.release();
+}
+
+// Returns the type of an entry as in TarEntryInfo
+static const char* tar_get_type(struct archive_entry* entry) {
+    // check for hardlink first (hardlinks can have any filetype)
+    const char* target = tar_entry_hardlink_raw(entry);
+    if (target && *target) {
+        return "hardlink";
+    }
+    switch (archive_entry_filetype(entry)) {
+        case AE_IFREG: return "file";
+        case AE_IFDIR: return "directory";
+        case AE_IFLNK: return "symlink";
+        case AE_IFCHR: return "chardev";
+        case AE_IFBLK: return "blockdev";
+        case AE_IFIFO: return "fifo";
+        case AE_IFSOCK: return "socket";
+        default: return "unknown";
+    }
+}
+
+// Reads the data of all entries
+QoreListNode* QoreTarFile::verify(ExceptionSink* xsink) {
+    TarUtf8LocaleHelper utf8_locale;
+    if (!checkOpen(xsink, false)) {
+        return nullptr;
+    }
+
+    TarReader reader(getLimits(), "tar archive verification");
+    if (openRead(reader, xsink)) {
+        return nullptr;
+    }
+
+    std::unique_ptr<char[]> buffer(new char[TAR_BUFFER_SIZE]);
+    ReferenceHolder<QoreListNode> list(new QoreListNode(hashdeclTarVerifyResult->getTypeInfo()), xsink);
+    bool stop = false;
+    while (!stop && reader.next(xsink)) {
+        const std::string& name = reader.getName();
+        if (reader.getCounter().addMemory(TarInfoSize + (int64)name.size(), name.c_str(), xsink)) {
+            return nullptr;
+        }
+        int64 expected = tar_is_file(reader.getEntry()) ? archive_entry_size(reader.getEntry()) : 0;
+        int64 size = 0;
+        SimpleRefHolder<QoreStringNode> error;
+        if (expected > 0) {
+            ExceptionSink read_xsink;
+            int64 rc;
+            while ((rc = reader.read(buffer.get(), TAR_BUFFER_SIZE, &read_xsink)) > 0) {
+            }
+            size = reader.getReturned();
+            if (rc < 0) {
+                QoreValue err = read_xsink.getExceptionErr();
+                if (err.getType() != NT_STRING || strcmp(err.get<const QoreStringNode>()->c_str(), "TAR-ERROR")) {
+                    // a limit, or the call was cancelled
+                    xsink->assimilate(read_xsink);
+                    return nullptr;
+                }
+                QoreStringValueHelper desc(read_xsink.getExceptionDesc());
+                error = new QoreStringNode(**desc);
+                read_xsink.clear();
+                // the place of the next entry is not known
+                stop = true;
+            } else if (size != expected) {
+                error = new QoreStringNodeMaker("expected " QLLD " bytes, got " QLLD, expected, size);
+            }
+        }
+
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclTarVerifyResult, xsink), xsink);
+        h->setKeyValue("name", new QoreStringNode(name, QCS_UTF8), xsink);
+        h->setKeyValue("type", new QoreStringNode(tar_get_type(reader.getEntry())), xsink);
+        h->setKeyValue("size", size, xsink);
+        h->setKeyValue("valid", !error, xsink);
+        if (error) {
+            h->setKeyValue("error", error.release(), xsink);
+        }
+        list->push(h.release(), xsink);
+    }
+    return *xsink ? nullptr : list.release();
 }
 
 // Read entry as text
@@ -868,25 +1066,10 @@ QoreHashNode* QoreTarFile::createEntryInfo(struct archive_entry* entry, Exceptio
         info->setKeyValue("gname", new QoreStringNode(tar_nfc(gname), QCS_UTF8), xsink);
     }
 
-    // Determine type - check for hardlink first (hardlinks can have any filetype)
     int filetype = archive_entry_filetype(entry);
+    // (hardlinks can have any filetype)
     const char* hardlink_target = tar_entry_hardlink_raw(entry);
-    const char* type_str;
-    if (hardlink_target && *hardlink_target) {
-        type_str = "hardlink";
-    } else {
-        switch (filetype) {
-            case AE_IFREG:  type_str = "file"; break;
-            case AE_IFDIR:  type_str = "directory"; break;
-            case AE_IFLNK:  type_str = "symlink"; break;
-            case AE_IFCHR:  type_str = "chardev"; break;
-            case AE_IFBLK:  type_str = "blockdev"; break;
-            case AE_IFIFO:  type_str = "fifo"; break;
-            case AE_IFSOCK: type_str = "socket"; break;
-            default:        type_str = "unknown"; break;
-        }
-    }
-    info->setKeyValue("type", new QoreStringNode(type_str), xsink);
+    info->setKeyValue("type", new QoreStringNode(tar_get_type(entry)), xsink);
 
     // Link target, in NFC like entry names
     const char* link = tar_entry_symlink_raw(entry);
@@ -1151,6 +1334,66 @@ QoreListNode* QoreTarFile::extractAll(const char* destPath, const QoreHashNode* 
     return extractEntries(destPath, opts, nullptr, xsink, progress_callback, total_entries);
 }
 
+// Writes the current entry to the file system
+int QoreTarFile::writeEntry(TarReader& reader, struct archive* disk, const std::string& path, TarNewFile* file,
+                            bool overwrite, TarDirectories& directories, ExceptionSink* xsink) {
+    struct archive_entry* entry = reader.getEntry();
+    const char* name = reader.getName().c_str();
+    TarCounter& counter = reader.getCounter();
+    bool is_dir = archive_entry_filetype(entry) == AE_IFDIR;
+
+    if (path.size() >= PATH_MAX) {
+        xsink->raiseException("TAR-ERROR", "failed to extract an entry: its path has " QLLD " bytes, and the system "
+            "allows less than %d", (int64)path.size(), PATH_MAX);
+        return -1;
+    }
+    if (directories.start(path, is_dir, name, counter, xsink)) {
+        return -1;
+    }
+    int r = archive_write_header(disk, entry);
+    directories.finish(counter);
+    if (r != ARCHIVE_OK) {
+        xsink->raiseException("TAR-ERROR", "failed to extract '%s': %s", name, get_archive_error(disk));
+        archive_write_finish_entry(disk);
+        return -1;
+    }
+
+    // Copy data
+    if (archive_entry_size(entry) > 0) {
+        const void* buffer;
+        size_t size;
+        la_int64_t offset;
+
+        while (reader.readBlock(buffer, size, offset, xsink) > 0) {
+            if (archive_write_data_block(disk, buffer, size, offset) != ARCHIVE_OK) {
+                xsink->raiseException("TAR-ERROR", "failed to write data for '%s': %s", name,
+                                      get_archive_error(disk));
+                break;
+            }
+        }
+    }
+
+    // times or an owner that cannot be set are a warning
+    if (archive_write_finish_entry(disk) < ARCHIVE_WARN && !*xsink) {
+        xsink->raiseException("TAR-ERROR", "failed to write '%s': %s", name, get_archive_error(disk));
+    }
+    if (*xsink) {
+        return -1;
+    }
+    if (file && file->commit(path, overwrite)) {
+        if (errno == EEXIST && !overwrite) {
+            // it was made meanwhile, and stays
+            return 0;
+        }
+        xsink->raiseErrnoException("TAR-ERROR", errno, "failed to extract '%s'", name);
+        return -1;
+    }
+    if (!is_dir) {
+        counter.addWritten(path);
+    }
+    return 0;
+}
+
 // Extract the given entry, or all entries, to a directory
 QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNode* opts, const char* only_name,
                                           ExceptionSink* xsink,
@@ -1188,13 +1431,15 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
         }
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
+    TarReader reader(getLimits(), "tar archive extraction");
+    if (openRead(reader, xsink)) {
         return nullptr;
     }
+    TarDirectories directories(create_directories);
 
     // Set up disk writer
-    struct archive* disk = archive_write_disk_new();
+    std::unique_ptr<struct archive, int (*)(struct archive*)> disk_guard(archive_write_disk_new(), archive_write_free);
+    struct archive* disk = disk_guard.get();
     if (!disk) {
         xsink->raiseException("TAR-ERROR", "failed to create disk writer");
         return nullptr;
@@ -1231,8 +1476,7 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
     }
     bool found = false;
 
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
+    while (reader.next(xsink)) {
         // check for interrupt during extraction
         if (qore_check_cancel(xsink, "tar archive extraction")) {
             break;
@@ -1240,9 +1484,10 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
 
         // Build destination path from the name in NFC, as the name is presented; it is copied before
         // archive_entry_set_pathname invalidates libarchive's
-        std::string entry_name = tar_entry_pathname(entry);
+        struct archive_entry* entry = reader.getEntry();
+        const std::string& entry_name = reader.getName();
 
-        // a single entry: the other entries are skipped (their data is skipped by the next header read)
+        // a single entry: the other entries are skipped
         if (only_name && entry_name != key) {
             continue;
         }
@@ -1276,7 +1521,11 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
         found = true;
 
         std::string dest_path = destination + "/" + effective_name;
-        archive_entry_set_pathname(entry, dest_path.c_str());
+        // the paths and names in the lists
+        if (reader.getCounter().addMemory(TarCounter::ItemSize + 2 * (int64)dest_path.size(), entry_name.c_str(),
+                xsink)) {
+            break;
+        }
 
         // Update hardlink target path if this is a hardlink
         const char* raw_hardlink_target = tar_entry_hardlink_raw(entry);
@@ -1322,29 +1571,18 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
             }
         }
 
-        int r = archive_write_header(disk, entry);
-        if (r != ARCHIVE_OK) {
-            xsink->raiseException("TAR-ERROR", "failed to extract '%s': %s",
-                                  entry_name.c_str(), get_archive_error(disk));
+        // a file gets its name when it is complete; what is there already stays until then
+        TarNewFile file;
+        size_t slash = dest_path.rfind('/');
+        bool is_new = tar_is_file(entry) && slash + 1 < dest_path.size() && dest_path.compare(slash, 3, "/.");
+        // what is there already is not an error then
+        struct stat st;
+        bool keep = !overwrite && archive_entry_filetype(entry) != AE_IFDIR && !lstat(dest_path.c_str(), &st);
+        archive_entry_set_pathname(entry, is_new ? file.create(dest_path).c_str() : dest_path.c_str());
+
+        if (!keep && writeEntry(reader, disk, dest_path, is_new ? &file : nullptr, overwrite, directories, xsink)) {
             break;
         }
-
-        // Copy data
-        if (archive_entry_size(entry) > 0) {
-            const void* buffer;
-            size_t size;
-            la_int64_t offset;
-
-            while (archive_read_data_block(read_archive, &buffer, &size, &offset) == ARCHIVE_OK) {
-                if (archive_write_data_block(disk, buffer, size, offset) != ARCHIVE_OK) {
-                    xsink->raiseException("TAR-ERROR", "failed to write data for '%s': %s",
-                                          entry_name.c_str(), get_archive_error(disk));
-                    break;
-                }
-            }
-        }
-
-        archive_write_finish_entry(disk);
 
         // Track successfully extracted entry name (use effective name after stripping)
         extracted_names->push(new QoreStringNode(effective_name), xsink);
@@ -1370,7 +1608,6 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
     }
 
     archive_write_close(disk);
-    archive_write_free(disk);
 
     if (*xsink) {
         return nullptr;
@@ -1403,47 +1640,50 @@ void QoreTarFile::extractTo(const char* name, const char* destination, Exception
         }
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
+    std::unique_ptr<char[]> buffer(new char[TAR_BUFFER_SIZE]);
+    struct stat st;
+    bool exists = !stat(destination, &st);
+    if (exists && S_ISREG(st.st_mode)) {
+        // the content of the file is replaced, so its owner, its mode and its links stay; it is only touched if the
+        // whole entry can be read
+        TarReader check(getLimits(), "tar archive entry extraction");
+        if (openRead(check, xsink) || findEx(check, name, xsink)) {
+            return;
+        }
+        while (check.read(buffer.get(), TAR_BUFFER_SIZE, xsink) > 0) {
+        }
+        if (*xsink) {
+            return;
+        }
+    }
+
+    TarReader reader(getLimits(), "tar archive entry extraction");
+    if (openRead(reader, xsink) || findEx(reader, name, xsink)) {
         return;
     }
 
-    // names are compared in NFC, so that a name can be looked up in either form
-    std::string key = tar_nfc(name);
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
-        if (tar_entry_pathname(entry) == key) {
-            // Found the entry, write to file
-            FILE* fp = fopen(destination, "wb");
-            if (!fp) {
-                xsink->raiseException("TAR-ERROR", "failed to open destination file '%s': %s",
-                                      destination, strerror(errno));
-                return;
-            }
-
-            char buffer[TAR_BUFFER_SIZE];
-            la_ssize_t bytes_read;
-            while ((bytes_read = archive_read_data(read_archive, buffer, sizeof(buffer))) > 0) {
-                // check for interrupt during extraction
-                if (qore_check_cancel(xsink, "tar archive entry extraction")) {
-                    fclose(fp);
-                    return;
-                }
-                if (fwrite(buffer, 1, bytes_read, fp) != (size_t)bytes_read) {
-                    xsink->raiseException("TAR-ERROR", "failed to write to destination file");
-                    fclose(fp);
-                    return;
-                }
-            }
-
-            fclose(fp);
-            return;
-        }
-        archive_read_data_skip(read_archive);
+    // a new file gets its name when it is complete; a link to a place where nothing is yet is followed
+    TarNewFile file;
+    bool is_new = !exists && lstat(destination, &st);
+    const char* path = is_new ? file.create(destination).c_str() : destination;
+    TarFd fd(open(path, O_WRONLY | O_CREAT | O_CLOEXEC | (is_new ? O_EXCL : O_TRUNC), 0666));
+    if (fd.get() < 0) {
+        xsink->raiseException("TAR-ERROR", "failed to open destination file '%s': %s", destination, strerror(errno));
+        return;
     }
 
-    if (!*xsink) {
-        xsink->raiseException("TAR-ERROR", "entry '%s' not found", name);
+    int64 bytes_read;
+    while ((bytes_read = reader.read(buffer.get(), TAR_BUFFER_SIZE, xsink)) > 0) {
+        if (tar_write(fd.get(), buffer.get(), bytes_read)) {
+            xsink->raiseErrnoException("TAR-ERROR", errno, "failed to write to destination file '%s'", destination);
+            return;
+        }
+    }
+    if (bytes_read < 0) {
+        return;
+    }
+    if (fd.reset() || (is_new && file.commit(destination, true))) {
+        xsink->raiseErrnoException("TAR-ERROR", errno, "failed to write to destination file '%s'", destination);
     }
 }
 
@@ -1664,30 +1904,13 @@ QoreObject* QoreTarFile::openInputStream(const char* name, ExceptionSink* xsink)
         return nullptr;
     }
 
-    reopenRead(xsink);
-    if (*xsink) {
+    // the stream has its own reader, so other calls do not change its position
+    std::unique_ptr<TarReader> reader(new TarReader(getLimits(), "reading a TAR archive entry",
+        "TAR-READ-ERROR"));
+    if (openRead(*reader, xsink) || findEx(*reader, name, xsink)) {
         return nullptr;
     }
-
-    // names are compared in NFC, so that a name can be looked up in either form
-    std::string key = tar_nfc(name);
-    struct archive_entry* entry;
-    while (nextHeader(entry, xsink)) {
-        if (tar_entry_pathname(entry) == key) {
-            TarInputStream* is = new TarInputStream(read_archive, entry, xsink);
-            if (*xsink) {
-                delete is;
-                return nullptr;
-            }
-            return new QoreObject(QC_TARINPUTSTREAM, getProgram(), is);
-        }
-        archive_read_data_skip(read_archive);
-    }
-
-    if (!*xsink) {
-        xsink->raiseException("TAR-ERROR", "entry '%s' not found", name);
-    }
-    return nullptr;
+    return new QoreObject(QC_TARINPUTSTREAM, getProgram(), new TarInputStream(std::move(reader)));
 }
 
 // Open an output stream for writing an entry
@@ -1716,23 +1939,10 @@ QoreObject* QoreTarFile::openOutputStream(const char* name, const QoreHashNode* 
     return new QoreObject(QC_TAROUTPUTSTREAM, getProgram(), os);
 }
 
-// Memory read callback for libarchive
-la_ssize_t QoreTarFile::memory_read_callback(struct archive*, void* client_data, const void** buffer) {
-    TarUtf8LocaleHelper utf8_locale;
-    QoreTarFile* self = static_cast<QoreTarFile*>(client_data);
-
-    if (self->memory_pos >= self->memory_buffer.size()) {
-        *buffer = nullptr;
-        return 0;
-    }
-
-    size_t remaining = self->memory_buffer.size() - self->memory_pos;
-    size_t to_read = std::min(remaining, (size_t)TAR_BUFFER_SIZE);
-
-    *buffer = self->memory_buffer.data() + self->memory_pos;
-    self->memory_pos += to_read;
-
-    return to_read;
+// Returns the archive in memory
+std::shared_ptr<const TarBuffer> QoreTarFile::getBuffer() const {
+    AutoLocker al(buffer_lock);
+    return memory_buffer;
 }
 
 // Memory close callback
@@ -1746,35 +1956,32 @@ la_ssize_t QoreTarFile::memory_write_callback(struct archive*, void* client_data
     TarUtf8LocaleHelper utf8_locale;
     QoreTarFile* self = static_cast<QoreTarFile*>(client_data);
 
-    size_t old_size = self->memory_buffer.size();
-    self->memory_buffer.resize(old_size + length);
-    memcpy(self->memory_buffer.data() + old_size, buffer, length);
+    AutoLocker al(self->buffer_lock);
+    if (self->memory_buffer.use_count() > 1) {
+        // a stream reads it
+        self->memory_buffer = std::make_shared<TarBuffer>(*self->memory_buffer);
+    }
+    const char* ptr = static_cast<const char*>(buffer);
+    self->memory_buffer->insert(self->memory_buffer->end(), ptr, ptr + length);
 
     return length;
 }
 
-// Stream read callback
-la_ssize_t QoreTarFile::stream_read_callback(struct archive*, void* client_data, const void** buffer) {
-    TarUtf8LocaleHelper utf8_locale;
+// Write callback for an archive that new entries are added to
+la_ssize_t QoreTarFile::append_write_callback(struct archive* a, void* client_data, const void* buffer,
+                                              size_t length) {
     QoreTarFile* self = static_cast<QoreTarFile*>(client_data);
-    // Lazy allocation: only allocate buffer when first used by this thread
-    static thread_local std::unique_ptr<char[]> read_buffer;
-    if (!read_buffer) {
-        read_buffer.reset(new char[TAR_BUFFER_SIZE]);
-    }
+    const char* ptr = static_cast<const char*>(buffer);
 
-    if (!self->input_stream) {
-        return 0;
+    if (self->append_file.get() < 0) {
+        self->append_buffer.insert(self->append_buffer.end(), ptr, ptr + length);
+        return length;
     }
-
-    ExceptionSink xsink;
-    int64 bytes_read = self->input_stream->read(read_buffer.get(), TAR_BUFFER_SIZE, &xsink);
-    if (xsink) {
+    if (tar_write(self->append_file.get(), ptr, length)) {
+        archive_set_error(a, errno, "Write error");
         return ARCHIVE_FATAL;
     }
-
-    *buffer = read_buffer.get();
-    return bytes_read;
+    return length;
 }
 
 // Stream write callback

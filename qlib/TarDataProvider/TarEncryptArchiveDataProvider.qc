@@ -25,7 +25,7 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Encrypt archive data provider
-public class TarEncryptArchiveDataProvider inherits AbstractDataProvider {
+public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "encrypt",
@@ -38,6 +38,7 @@ public class TarEncryptArchiveDataProvider inherits AbstractDataProvider {
                 "- Key mode: `[16-byte IV] + [ciphertext]`\n"
                 "- Password mode: `[4-byte magic \"TENC\"] + [16-byte salt] + [16-byte IV] + [ciphertext]`",
             "type": "TarEncryptArchiveDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -56,12 +57,11 @@ public class TarEncryptArchiveDataProvider inherits AbstractDataProvider {
         const PasswordMagic = <54454E43>;  # "TENC"
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {

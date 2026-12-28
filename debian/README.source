@@ -47,10 +47,10 @@ against the built provider. The build therefore requires qore-misc-tools.
 Source and binary builds
 ------------------------
 
-Use a fresh version for each changed upload. This snapshot precedes 1.0.0.
+Use a fresh version for each changed upload.
 From a clean committed checkout:
 
-    version=1.0.0~git20260928.1
+    version=1.2.0~git20261228.1
     mkdir -p ../tar-package-work
     git archive --format=tar --prefix="qore-tar-module-$version/" \
         HEAD -- . ':!debian' | xz > \

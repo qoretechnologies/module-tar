@@ -25,6 +25,7 @@
 */
 
 #include "tar-module.h"
+#include "QC_TarLimits.h"
 #include "QC_TarFile.h"
 #include "QC_TarEntry.h"
 #include "QC_TarInputStream.h"
@@ -124,7 +125,7 @@ QoreNamespace TarNS("Qore::Tar");
 
 extern "C" DLLEXPORT void tar_qore_module_desc(QoreModuleInfo& mod_info) {
     mod_info.name = "tar";
-    mod_info.version = "1.0.0";
+    mod_info.version = "1.2.0";
     mod_info.desc = "Qore TAR archive module";
     mod_info.author = "Qore Technologies, s.r.o.";
     mod_info.url = "https://github.com/qorelanguage/module-tar";
@@ -142,9 +143,11 @@ extern "C" DLLEXPORT void tar_qore_module_desc(QoreModuleInfo& mod_info) {
 }
 
 // Global hashdecl pointers
+const TypedHashDecl* hashdeclTarLimitOptions = nullptr;
 const TypedHashDecl* hashdeclTarEntryInfo = nullptr;
 const TypedHashDecl* hashdeclTarAddOptions = nullptr;
 const TypedHashDecl* hashdeclTarExtractOptions = nullptr;
+const TypedHashDecl* hashdeclTarVerifyResult = nullptr;
 const TypedHashDecl* hashdeclTarCreateOptions = nullptr;
 
 static void tar_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -152,13 +155,16 @@ static void tar_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     setlocale(LC_ALL, "");
 
     // Initialize hashdecls (defined in QPP files for documentation)
+    hashdeclTarLimitOptions = init_hashdecl_TarLimitOptions(TarNS);
     hashdeclTarEntryInfo = init_hashdecl_TarEntryInfo(TarNS);
     hashdeclTarAddOptions = init_hashdecl_TarAddOptions(TarNS);
     hashdeclTarExtractOptions = init_hashdecl_TarExtractOptions(TarNS);
+    hashdeclTarVerifyResult = init_hashdecl_TarVerifyResult(TarNS);
     hashdeclTarCreateOptions = init_hashdecl_TarCreateOptions(TarNS);
 
-    // Initialize classes - stream classes must be initialized before TarFile
-    // because TarFile references them as return types
+    // Initialize classes - stream and limit classes must be initialized before TarFile
+    // because its methods have them in their types
+    TarNS.addSystemClass(initTarLimitsClass(TarNS));
     TarNS.addSystemClass(initTarInputStreamClass(TarNS));
     TarNS.addSystemClass(initTarOutputStreamClass(TarNS));
     TarNS.addSystemClass(initTarFileClass(TarNS));

@@ -21,6 +21,8 @@ try {
     an entry whose name cannot be read.  An archive is never silently treated as ending at such an entry, so
     a listing or an extraction is either complete or fails.
 
+    A call that reaches a limit for reading archives raises \c "TAR-LIMIT-ERROR"; see @ref tarlimits.
+
     Path traversal attacks are detected and rejected with \c "TAR-SECURITY-ERROR":
 
     @code{.py}

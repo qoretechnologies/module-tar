@@ -1,0 +1,59 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file TarLentUser.qm test module whose objects the host lends to restricted code
+
+/*  TarLentUser.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%requires qore >= 3.0
+%requires tar
+
+%modern
+
+module TarLentUser {
+    version = "1.0";
+    desc = "test module whose objects the host lends to restricted code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://github.com/qoretechnologies/module-tar";
+    license = "MIT";
+}
+
+#! the test module's namespace
+public namespace TarLentUser {
+#! sets the limits of an archive to what its caller gives
+/** An object of a class of a module that unrestricted code (the host) creates is a capability: the TAR classes decide
+    on what its methods are given with the code that it was lent to
+*/
+public class ArchiveUser {
+    private {
+        TarFile tar;
+    }
+
+    #! creates the object with the archive that the host gives
+    constructor(TarFile tar) {
+        self.tar = tar;
+    }
+
+    #! sets the limits of the archive
+    setLimits(hash<TarLimitOptions> options) {
+        tar.setLimits(new TarLimits(options));
+    }
+}
+}

@@ -40,6 +40,12 @@ Commands:
     the extraction stops with \c TAR-ERROR (exit code 1) at the first entry whose directory does not exist (the
     entries extracted before it stay).
 
+    @section tarqtarlimits Limits
+
+    All commands that read an archive have the option <tt>--limit=NAME=N</tt>, which can be given several times. The
+    names are those of the @ref tarlimits "limits", and \c K, \c M, \c G or \c T can follow the number, as in
+    <tt>--limit=max_total_size=100G</tt>.
+
     @section tarqtarexamples qtar Examples
 
     @code{.sh}

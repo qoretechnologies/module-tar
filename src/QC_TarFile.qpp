@@ -26,6 +26,7 @@
 
 #include "QC_TarFile.h"
 #include "QoreTarFile.h"
+#include "QC_TarLimits.h"
 #include "TarInputStream.h"
 #include "TarOutputStream.h"
 #include "QC_TarInputStream.h"
@@ -190,6 +191,8 @@ hashdecl Qore::Tar::TarExtractOptions {
     *bool preserve_times;
 
     //! Overwrite existing files (default: True)
+    /** An existing file is replaced when the whole entry was written: if the entry cannot be read, the old file stays.
+    */
     *bool overwrite;
 
     //! Create parent directories (default: True)
@@ -210,6 +213,26 @@ hashdecl Qore::Tar::TarExtractOptions {
         Entries with fewer components than strip_count are skipped.
     */
     *int strip_count;
+}
+
+//! The result of the verification of an entry
+/** @since %tar 1.2
+*/
+hashdecl Qore::Tar::TarVerifyResult {
+    //! The name of the entry
+    string name;
+
+    //! The type of the entry; the values are those of @ref TarEntryInfo
+    string type;
+
+    //! The size of the data that was read; 0 for all entries that are not files with their own content
+    int size;
+
+    //! True if all of the entry could be read
+    bool valid;
+
+    //! What is wrong, if anything
+    *string error;
 }
 
 //! Options for creating a TAR archive
@@ -258,6 +281,10 @@ tar.extractAll("/destination/path", {"overwrite": True});
 tar.close();
     @endcode
 
+    @par Limits
+    Each call that reads an archive ends with \c TAR-LIMIT-ERROR when the archive has too many entries, or its content
+    is too large; see @ref tarlimits.
+
     @since %tar 1.0
 */
 qclass TarFile [arg=QoreTarFile* tf; ns=Qore::Tar];
@@ -267,6 +294,8 @@ qclass TarFile [arg=QoreTarFile* tf; ns=Qore::Tar];
     @param mode the open mode: \c "r" for read, \c "w" for write (create/overwrite), \c "a" for append
 
     @throw TAR-ERROR error opening the archive
+    @throw TAR-LIMIT-ERROR a limit is reached when an archive is opened for append, which copies its entries; see
+        @ref tarlimits. The archive stays as it is then
 
     @note Compression is auto-detected from the filename extension (e.g., .tar.gz, .tar.bz2, .tar.xz)
 */
@@ -283,7 +312,7 @@ TarFile::constructor(string path, string mode = "r") [dom=FILESYSTEM] {
         return;
     }
 
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, -1, -1, xsink), xsink);
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, -1, -1, TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -294,10 +323,14 @@ TarFile::constructor(string path, string mode = "r") [dom=FILESYSTEM] {
 /** @param path the path to the TAR archive file
     @param mode the open mode: \c "r" for read, \c "w" for write (create/overwrite), \c "a" for append
     @param options optional @ref TarCreateOptions for compression and format settings
+    @param limits the limits for each call that reads the archive; the defaults are used if they are not given
 
     @throw TAR-ERROR error opening the archive
+    @throw TAR-LIMIT-ERROR a limit is reached when an archive is opened for append, which copies its entries; see
+        @ref tarlimits. The archive stays as it is then
 */
-TarFile::constructor(string path, string mode, *hash<TarCreateOptions> options) [dom=FILESYSTEM] {
+TarFile::constructor(string path, string mode, *hash<TarCreateOptions> options,
+        *TarLimits[QoreTarLimits] limits) [dom=FILESYSTEM] {
     TarMode tm = TAR_MODE_READ;
     if (mode->empty() || mode->c_str()[0] == 'r') {
         tm = TAR_MODE_READ;
@@ -323,7 +356,8 @@ TarFile::constructor(string path, string mode, *hash<TarCreateOptions> options) 
         }
     }
 
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, cm, fmt, xsink), xsink);
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(path->c_str(), tm, cm, fmt,
+        limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -332,11 +366,12 @@ TarFile::constructor(string path, string mode, *hash<TarCreateOptions> options) 
 
 //! Creates a TarFile object from binary data (in-memory archive)
 /** @param data binary data containing a TAR archive
+    @param limits the limits for each call that reads the archive; the defaults are used if they are not given
 
     @throw TAR-ERROR error parsing the archive data
 */
-TarFile::constructor(binary data) [flags=NAMED_ARGS] {
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(data, xsink), xsink);
+TarFile::constructor(binary data, *TarLimits[QoreTarLimits] limits) [flags=NAMED_ARGS] {
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(data, limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -347,8 +382,9 @@ TarFile::constructor(binary data) [flags=NAMED_ARGS] {
 /** Use toData() to get the archive as binary data after adding entries.
 
     @param options optional @ref TarCreateOptions for compression and format settings
+    @param limits the limits for @ref toData(); the defaults are used if they are not given
 */
-TarFile::constructor(*hash<TarCreateOptions> options) [flags=NAMED_ARGS] {
+TarFile::constructor(*hash<TarCreateOptions> options, *TarLimits[QoreTarLimits] limits) [flags=NAMED_ARGS] {
     int cm = -1;
     int fmt = -1;
     if (options) {
@@ -362,7 +398,7 @@ TarFile::constructor(*hash<TarCreateOptions> options) [flags=NAMED_ARGS] {
         }
     }
 
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(cm, fmt, xsink), xsink);
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(cm, fmt, limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -371,20 +407,21 @@ TarFile::constructor(*hash<TarCreateOptions> options) [flags=NAMED_ARGS] {
 
 //! Creates a TarFile object for reading from an InputStream
 /** @param input the input stream to read archive data from
+    @param limits the limits for each call that reads the archive; the defaults are used if they are not given
 
     @throw TAR-ERROR error reading the archive
 
     @note The input stream must remain valid for the lifetime of the TarFile object.
     Compression is auto-detected from the stream data.
 
-    @warning Operations that require re-reading the archive (e.g. calling entries() followed by
-    read()) will buffer the entire stream into memory on first use, since streams are not seekable.
-    For truly large archives where memory is a concern, use the file-path constructor instead.
+    @warning The first call that reads the archive reads the entire stream into memory, since streams are not seekable;
+    its size is limited by \c max_memory_size (see @ref tarlimits). For large archives use the file-path constructor
+    instead.
 
     @since %tar 1.0
 */
-TarFile::constructor(Qore::InputStream[InputStream] input) [flags=NAMED_ARGS] {
-    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(*input, xsink), xsink);
+TarFile::constructor(Qore::InputStream[InputStream] input, *TarLimits[QoreTarLimits] limits) [flags=NAMED_ARGS] {
+    ReferenceHolder<QoreTarFile> holder(new QoreTarFile(*input, limits ? limits->values : TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -418,7 +455,7 @@ TarFile::constructor(Qore::OutputStream[OutputStream] output, *hash<TarCreateOpt
     }
 
     ReferenceHolder<QoreTarFile> holder(new QoreTarFile(*output,
-        cm >= 0 ? cm : TAR_CM_NONE, fmt >= 0 ? fmt : TAR_FORMAT_PAX, xsink), xsink);
+        cm >= 0 ? cm : TAR_CM_NONE, fmt >= 0 ? fmt : TAR_FORMAT_PAX, TarLimitValues(), xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -444,6 +481,8 @@ nothing TarFile::close() {
 /** @return the archive as binary data
 
     @throw TAR-ERROR error getting archive data or archive not in memory mode
+    @throw TAR-LIMIT-ERROR the data is larger than \c max_memory_size (see @ref tarlimits); it can be read after the
+        limit was raised
 */
 binary TarFile::toData() {
     return tf->toData(xsink);
@@ -453,6 +492,7 @@ binary TarFile::toData() {
 /** @return a list of @ref TarEntryInfo hashes describing each entry
 
     @throw TAR-ERROR error reading archive entries
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 list<hash<TarEntryInfo>> TarFile::entries() {
     return tf->entries(xsink);
@@ -462,6 +502,7 @@ list<hash<TarEntryInfo>> TarFile::entries() {
 /** @return the number of entries
 
     @throw TAR-ERROR error reading archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 int TarFile::entryCount() {
     return tf->count(xsink);
@@ -473,6 +514,7 @@ int TarFile::entryCount() {
     @return True if the entry exists, False otherwise
 
     @throw TAR-ERROR error reading archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 bool TarFile::hasEntry(string name) [flags=NAMED_ARGS] {
     // entry names are stored and compared in UTF-8
@@ -489,6 +531,7 @@ bool TarFile::hasEntry(string name) [flags=NAMED_ARGS] {
     @return the entry content as binary data
 
     @throw TAR-ERROR error reading entry or entry not found
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 binary TarFile::read(string name) [flags=NAMED_ARGS] {
     // entry names are stored and compared in UTF-8
@@ -499,6 +542,77 @@ binary TarFile::read(string name) [flags=NAMED_ARGS] {
     return tf->read(entry_name->c_str(), xsink);
 }
 
+//! Reads several files, or all, from the archive as binary data
+/** The archive is read once from the start to its end, so this is faster than many calls of @ref read().
+
+    @param names the names of the entries to read; names that are not in the archive are ignored. If it is not given,
+    all files are read
+
+    @return the content of the files by their names, in the order of the archive. Directories, links and special files
+    are not in it. If there are several entries of the same name, the first one counts, as with @ref read()
+
+    @par Example:
+    @code{.py}
+TarFile tar("archive.tar.gz", "r");
+hash<string, binary> files = tar.readAll(("readme.txt", "src/main.c"));
+    @endcode
+
+    @throw TAR-ERROR error reading the archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
+
+    @since %tar 1.2
+*/
+hash<string, binary> TarFile::readAll(*softlist<string> names) [flags=NAMED_ARGS] {
+    return tf->readAll(names, xsink);
+}
+
+//! Reads the data of all entries, and returns if it is complete
+/** The archive is read once from the start to its end, and the data is not kept in memory.
+
+    @return a list with a @ref TarVerifyResult hash for each entry, in the order of the archive. If the data of an entry
+    cannot be read, this entry is the last one in the list
+
+    @par Example:
+    @code{.py}
+foreach hash<TarVerifyResult> r in (tar.verify()) {
+    if (!r.valid) {
+        printf("%s: %s\n", r.name, r.error);
+    }
+}
+    @endcode
+
+    @throw TAR-ERROR the header of an entry cannot be read
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
+
+    @since %tar 1.2
+*/
+list<hash<TarVerifyResult>> TarFile::verify() {
+    return tf->verify(xsink);
+}
+
+//! Sets the limits for later calls that read the archive
+/** @param limits the limits
+
+    @throw PERMISSION-DENIED a limit is higher than the one that is set now, and the calling code, also the code that
+    this object was lent to, is restricted from the \c PROCESS_CONTROL functional domain, or a sandbox governs it
+
+    @see @ref tarlimits
+
+    @since %tar 1.2
+*/
+nothing TarFile::setLimits(TarLimits[QoreTarLimits] limits) [flags=NAMED_ARGS] {
+    tf->setLimits(limits->values, xsink);
+}
+
+//! Returns the limits for each call that reads the archive
+/** @return the limits
+
+    @since %tar 1.2
+*/
+hash<TarLimitOptions> TarFile::getLimits() {
+    return tf->getLimits().get(xsink);
+}
+
 //! Reads an entry from the archive as text
 /** @param name the name of the entry to read
     @param encoding the character encoding to use (default: UTF-8)
@@ -506,6 +620,7 @@ binary TarFile::read(string name) [flags=NAMED_ARGS] {
     @return the entry content as a string
 
     @throw TAR-ERROR error reading entry or entry not found
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 string TarFile::readText(string name, *string encoding) [flags=NAMED_ARGS] {
     // entry names are stored and compared in UTF-8
@@ -520,6 +635,9 @@ string TarFile::readText(string name, *string encoding) [flags=NAMED_ARGS] {
 /** @param name the name of the entry
 
     @return a @ref TarEntryInfo hash describing the entry, or NOTHING if not found
+
+    @throw TAR-ERROR error reading archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 *hash<TarEntryInfo> TarFile::getEntry(string name) [flags=NAMED_ARGS] {
     // entry names are stored and compared in UTF-8
@@ -642,6 +760,7 @@ nothing TarFile::addHardlink(string name, string target, *hash<TarAddOptions> op
     @return a list of entry names that were extracted (useful when include/exclude filters are active)
 
     @throw TAR-ERROR error extracting archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 list<string> TarFile::extractAll(*hash<TarExtractOptions> options) [dom=FILESYSTEM] {
     std::string dest = ".";
@@ -665,6 +784,7 @@ list<string> TarFile::extractAll(*hash<TarExtractOptions> options) [dom=FILESYST
     @return a list of entry names that were extracted
 
     @throw TAR-ERROR error extracting archive
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 
     @par Example:
     @code{.py}
@@ -704,6 +824,7 @@ list<string> TarFile::extractAll(*hash<TarExtractOptions> options, code progress
     destination directory already
 
     @throw TAR-ERROR error extracting entry or entry not found
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
     @throw TAR-SECURITY-ERROR the entry's path or link target is unsafe (absolute, or with \c ".." components)
 */
 nothing TarFile::extract(string name, *hash<TarExtractOptions> options) [dom=FILESYSTEM] {
@@ -724,10 +845,14 @@ nothing TarFile::extract(string name, *hash<TarExtractOptions> options) [dom=FIL
 }
 
 //! Extracts a single entry to a specific file path
-/** @param name the name of the entry to extract
+/** The content of a file that is there already is only replaced if the whole entry can be read; the file
+    keeps its owner and its permissions. A new file has another name in the same directory until it is complete
+
+    @param name the name of the entry to extract
     @param destination the destination file path
 
     @throw TAR-ERROR error extracting entry or entry not found
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 nothing TarFile::extractTo(string name, string destination) [dom=FILESYSTEM;flags=NAMED_ARGS] {
     // entry names are stored and compared in UTF-8
@@ -773,6 +898,10 @@ nothing TarFile::extractTo(string name, string destination) [dom=FILESYSTEM;flag
     @return a TarInputStream for reading the entry data
 
     @throw TAR-ERROR error opening stream or entry not found
+    @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
+
+    @note The stream reads the archive on its own: other calls, also @ref close(), do not affect it. The limits are
+    those of the time when it was opened, for the whole stream
 */
 TarInputStream TarFile::getInputStream(string name) [flags=NAMED_ARGS] {
     // entry names are stored and compared in UTF-8

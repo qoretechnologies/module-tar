@@ -25,13 +25,14 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Delete entry data provider
-public class TarDeleteEntryDataProvider inherits AbstractDataProvider {
+public class TarDeleteEntryDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "delete",
             "desc": "Delete an entry from a TAR archive by recreating the archive without the "
                 "specified entry, preserving all metadata on remaining entries",
             "type": "TarDeleteEntryDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -39,12 +40,11 @@ public class TarDeleteEntryDataProvider inherits AbstractDataProvider {
         static TarDeleteEntryResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -97,7 +97,7 @@ public class TarDeleteEntryDataProvider inherits AbstractDataProvider {
             throw "ASSERTION-ERROR", "entry_name is required and cannot be empty";
         }
 
-        TarFile src(archive_data);
+        TarFile src(archive_data, limits);
         list<hash<TarEntryInfo>> entries = src.entries();
 
         # Check if entry exists
@@ -126,7 +126,10 @@ public class TarDeleteEntryDataProvider inherits AbstractDataProvider {
             create_opts.format = getTarFormat(req.format);
         }
 
-        TarFile dest(create_opts);
+        # the archive is read once for all files
+        hash<string, binary> contents = src.readAll();
+
+        TarFile dest(create_opts, limits);
         int remaining = 0;
 
         foreach hash<TarEntryInfo> entry in (entries) {
@@ -143,7 +146,7 @@ public class TarDeleteEntryDataProvider inherits AbstractDataProvider {
             } else if (entry.is_hardlink) {
                 dest.addHardlink(entry.name, entry.link_target, add_opts);
             } else {
-                binary content = src.read(entry.name);
+                binary content = contents{entry.name} ?? binary();
                 dest.add(entry.name, content, add_opts);
             }
             ++remaining;

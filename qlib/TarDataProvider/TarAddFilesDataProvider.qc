@@ -25,12 +25,13 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Add files to archive data provider
-public class TarAddFilesDataProvider inherits AbstractDataProvider {
+public class TarAddFilesDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "add",
             "desc": "Add files to an existing TAR archive",
             "type": "TarAddFilesDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -38,12 +39,11 @@ public class TarAddFilesDataProvider inherits AbstractDataProvider {
         static TarAddFilesResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -80,7 +80,7 @@ public class TarAddFilesDataProvider inherits AbstractDataProvider {
             "format": format,
         };
 
-        TarFile tar(req.archive_path, "a", create_opts);
+        TarFile tar(req.archive_path, "a", create_opts, limits);
 
         int added_count = 0;
 

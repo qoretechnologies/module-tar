@@ -25,12 +25,13 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Decompress TAR data provider
-public class TarDecompressDataDataProvider inherits AbstractDataProvider {
+public class TarDecompressDataDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "decompress",
             "desc": "Decompress a TAR archive and return file contents",
             "type": "TarDecompressDataDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -38,12 +39,11 @@ public class TarDecompressDataDataProvider inherits AbstractDataProvider {
         static TarDecompressDataResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -82,14 +82,17 @@ public class TarDecompressDataDataProvider inherits AbstractDataProvider {
             printf("TarDecompressData: archive_size=%d\n", archive_data.size());
         }
 
-        TarFile tar(archive_data);
+        TarFile tar(archive_data, limits);
 
         list<hash<TarEntryInfo>> entries = tar.entries();
+        # the archive is read once for all files
+        hash<string, binary> contents = tar.readAll();
         hash<string, auto> files = {};
 
         foreach hash<TarEntryInfo> entry in (entries) {
             if (!entry.is_directory && !entry.is_symlink && !entry.is_hardlink) {
-                binary content = tar.read(entry.name);
+                # (a special file, such as a FIFO, has no content)
+                binary content = contents{entry.name} ?? binary();
                 files{entry.name} = {
                     "content": content,
                     "size": content.size(),

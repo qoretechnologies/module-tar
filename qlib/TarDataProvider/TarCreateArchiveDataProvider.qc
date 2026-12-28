@@ -25,12 +25,13 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Create archive data provider
-public class TarCreateArchiveDataProvider inherits AbstractDataProvider {
+public class TarCreateArchiveDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "create",
             "desc": "Create a new TAR archive",
             "type": "TarCreateArchiveDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -38,12 +39,11 @@ public class TarCreateArchiveDataProvider inherits AbstractDataProvider {
         static TarCreateArchiveResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -93,9 +93,9 @@ public class TarCreateArchiveDataProvider inherits AbstractDataProvider {
         bool in_memory = !req.archive_path;
 
         if (in_memory) {
-            tar = new TarFile(create_opts);
+            tar = new TarFile(create_opts, limits);
         } else {
-            tar = new TarFile(req.archive_path, "w", create_opts);
+            tar = new TarFile(req.archive_path, "w", create_opts, limits);
         }
 
         int entry_count = 0;

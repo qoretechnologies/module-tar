@@ -25,13 +25,14 @@
 #! Contains all public definitions in the TarDataProvider module
 public namespace TarDataProvider {
 #! Verify archive data provider
-public class TarVerifyArchiveDataProvider inherits AbstractDataProvider {
+public class TarVerifyArchiveDataProvider inherits TarDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": "verify",
             "desc": "Verify the integrity of a TAR archive by reading all entries and their data "
                 "blocks without extracting to disk",
             "type": "TarVerifyArchiveDataProvider",
+            "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
         };
 
@@ -39,12 +40,11 @@ public class TarVerifyArchiveDataProvider inherits AbstractDataProvider {
         static TarVerifyArchiveResponseDataType ResponseType();
     }
 
-    private {
-        *hash<auto> opts;
+    constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
     }
 
-    constructor(*hash<auto> opts) {
-        self.opts = opts;
+    #! Creates the object with the given limits
+    constructor(TarLimits limits) : TarDataProviderBase(limits) {
     }
 
     string getName() {
@@ -75,31 +75,23 @@ public class TarVerifyArchiveDataProvider inherits AbstractDataProvider {
 
         TarFile tar;
         if (archive_data) {
-            tar = new TarFile(archive_data);
+            tar = new TarFile(archive_data, limits);
         } else if (req.archive_path) {
-            tar = new TarFile(req.archive_path, "r");
+            tar = new TarFile(req.archive_path, "r", NOTHING, limits);
         } else {
             throw "TAR-ERROR", "one of 'archive_path', 'archive_data', or 'archive_location' "
                 "must be provided";
         }
 
-        list<hash<TarEntryInfo>> entries = tar.entries();
+        # the archive is read once for all entries
+        list<hash<TarVerifyResult>> entries = tar.verify();
         int total_size = 0;
         list<string> errors = ();
 
-        foreach hash<TarEntryInfo> entry in (entries) {
-            if (!entry.is_directory && !entry.is_symlink && !entry.is_hardlink) {
-                try {
-                    binary content = tar.read(entry.name);
-                    total_size += content.size();
-                    if (content.size() != entry.size) {
-                        errors += sprintf("size mismatch for %y: expected %d, got %d",
-                            entry.name, entry.size, content.size());
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    errors += sprintf("read error for %y: %s: %s",
-                        entry.name, ex.err, ex.desc);
-                }
+        foreach hash<TarVerifyResult> entry in (entries) {
+            total_size += entry.size;
+            if (!entry.valid) {
+                errors += sprintf("read error for %y: %s", entry.name, entry.error);
             }
         }
 

@@ -29,12 +29,12 @@
 %requires FileLocationHandler >= 3.12
 %requires Util
 %requires Mime
-%requires tar
+%requires tar >= 1.2
 
 %modern
 
 module TarDataProvider {
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for TAR archives";
     author = "Qore Technologies, s.r.o.";
     url = "https://github.com/qorelanguage/module-tar";
@@ -467,6 +467,15 @@ module TarDataProvider {
     @verbatim qdp 'tar{}/archive/extract' archive_path=archive.tar,destination=/tmp/extract,create_directories=false
     @endverbatim
 
+    @section tardataprovider_limits Limits
+
+    A provider has limits for what one request can read from an archive; a request that reaches one ends with
+    \c TAR-LIMIT-ERROR (see the documentation of the \c tar module). They are options of the provider, not of the
+    requests: \c max_entries, \c max_entry_size, \c max_memory_size, \c max_total_size and \c max_ratio; see
+    @ref TarDataProvider::TarDataProviderBase::ConstructorOptions "ConstructorOptions". Code that is restricted from
+    the \c PROCESS_CONTROL functional domain or governed by a sandbox cannot create a provider with higher limits than
+    the defaults, but it can use one that it gets.
+
     @section tardataprovider_factory TarDataProvider Factory
 
     The name of the Tar data provider factory is <b><tt>tar</tt></b>.
@@ -491,6 +500,11 @@ module TarDataProvider {
 */
 
 /** @page tardataproviderreleasenotes TarDataProvider Release Notes
+
+    @section tardataproviderv11 TarDataProvider Module Version 1.1
+    - all providers have limits for what a request can read from an archive, which can be set with options when the
+      provider is created; see @ref tardataprovider_limits
+    - \c data/decompress, \c entry/delete and \c archive/verify read the content of the archive once for all entries
 
     @section tardataproviderv10 TarDataProvider Module Version 1.0
     - initial release
