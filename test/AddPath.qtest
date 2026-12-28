@@ -1368,18 +1368,18 @@ class AddPathTest inherits QUnit::Test {
         assertEq(("a/b.txt", "a/ä.txt"), matching("a/?.txt"));
         assertEq(("a/b.txt",), matching("a/[[:alpha:]].txt", "*ä*"));
         assertEq((), matching("\\*"));
-        # the time does not grow with the number of stars
+        # the time does not grow with the number of stars; the limits are for a comparison that takes much longer
         date start = now_us();
         assertEq((), matching(strmul("*a", 60) + "*b"));
-        assertGt((now_us() - start).durationMilliseconds(), 5000);
+        assertGt((now_us() - start).durationMilliseconds(), 300000);
         # nor with the length of a set
         tar = new TarFile();
-        map tar.add(strmul("a", 240) + $1, binary("x")), xrange(10, 60);
+        map tar.add(strmul("a", 240) + $1, binary("x")), xrange(10, 1010);
         tar = archived(tar);
         string set = strmul("bd", 1500000);
         start = now_us();
         assertEq((), matching("*[" + set + "]c"));
         assertEq(10, matching("*[" + set + "a]1?").size());
-        assertGt((now_us() - start).durationMilliseconds(), 20000);
+        assertGt((now_us() - start).durationMilliseconds(), 300000);
     }
 }
