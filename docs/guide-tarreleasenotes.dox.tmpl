@@ -4,6 +4,13 @@
 
     @tableofcontents
 
+    @section tar_1_2 tar Module Version 1.2
+    - an archive that was made in memory or written to a stream with \c zstd compression can be read; compressed
+      archives have no zeros behind their data now, as in files
+    - @ref Qore::Tar::TarFile::close() "TarFile::close()" and @ref Qore::Tar::TarFile::toData() "TarFile::toData()"
+      raise \c TAR-ERROR if the end of the archive cannot be written, for example because the disk is full; before, this
+      was not reported
+
     @section tar_1_1 tar Module Version 1.1
     - @ref Qore::Tar::TarOutputStream buffers an entry until explicit close() and discards it on destruction
       (<a href="https://github.com/qoretechnologies/qore/issues/9778">qore issue 9778</a>)

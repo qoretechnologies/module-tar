@@ -182,7 +182,9 @@ QoreTarFile::~QoreTarFile() {
     TarUtf8LocaleHelper utf8_locale;
     ExceptionSink xsink;
     if (!closed) {
+        // nobody can get an exception here
         close(&xsink);
+        xsink.clear();
     }
     if (input_stream) {
         input_stream->deref(&xsink);
@@ -205,13 +207,23 @@ void QoreTarFile::close(ExceptionSink* xsink) {
         read_archive = nullptr;
     }
 
-    if (write_archive) {
-        archive_write_close(write_archive);
-        archive_write_free(write_archive);
-        write_archive = nullptr;
-    }
-
     closed = true;
+    finishWrite(xsink);
+}
+
+// Writes the end of the archive
+int QoreTarFile::finishWrite(ExceptionSink* xsink) {
+    if (!write_archive) {
+        return 0;
+    }
+    int rc = archive_write_close(write_archive);
+    if (rc != ARCHIVE_OK) {
+        xsink->raiseException("TAR-ERROR", "failed to write the end of the archive: %s",
+                              get_archive_error(write_archive));
+    }
+    archive_write_free(write_archive);
+    write_archive = nullptr;
+    return rc == ARCHIVE_OK ? 0 : -1;
 }
 
 // Get archive as binary data
@@ -222,11 +234,9 @@ BinaryNode* QoreTarFile::toData(ExceptionSink* xsink) {
         return nullptr;
     }
 
-    if (mode == TAR_MODE_WRITE && write_archive) {
-        // Close write archive to finalize data
-        archive_write_close(write_archive);
-        archive_write_free(write_archive);
-        write_archive = nullptr;
+    // Close write archive to finalize data
+    if (finishWrite(xsink)) {
+        return nullptr;
     }
 
     if (memory_buffer.empty()) {
@@ -317,6 +327,10 @@ void QoreTarFile::openWrite(ExceptionSink* xsink) {
     }
 
     int r;
+    if (compression_method != TAR_CM_NONE) {
+        // no zeros behind the compressed data, as in files: the library for zstd refuses them
+        archive_write_set_bytes_in_last_block(write_archive, 1);
+    }
     if (in_memory) {
         r = archive_write_open(write_archive, this, nullptr, memory_write_callback, memory_close_callback);
     } else if (output_stream) {

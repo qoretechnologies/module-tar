@@ -189,6 +189,11 @@ private:
     //! Open for reading (file or memory)
     DLLLOCAL void openRead(ExceptionSink* xsink);
 
+    //! Writes the end of the archive, if it is open for writing
+    /** @return 0 for OK, -1 for an exception
+    */
+    DLLLOCAL int finishWrite(ExceptionSink* xsink);
+
     //! Open for writing (file or memory)
     DLLLOCAL void openWrite(ExceptionSink* xsink);
 
