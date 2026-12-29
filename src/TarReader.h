@@ -71,16 +71,21 @@ public:
 
     /** @param limits the limits
         @param action what is done, for the message if the call is cancelled
-        @param read_error the code of the exception when read() cannot read data
     */
-    DLLLOCAL TarReader(const TarLimitValues& limits, const char* action, const char* read_error = "TAR-ERROR")
-        : counter(limits, action), read_error(read_error) {
+    DLLLOCAL TarReader(const TarLimitValues& limits, const char* action) : counter(limits, action) {
     }
 
     DLLLOCAL ~TarReader();
 
     TarReader(const TarReader&) = delete;
     TarReader& operator=(const TarReader&) = delete;
+
+    //! Sets the code of the exceptions for data that cannot be read; the default is \c TAR-ERROR
+    /** @param code a string constant
+    */
+    DLLLOCAL void setReadError(const char* code) {
+        read_error = code;
+    }
 
     //! Opens an archive in memory; it is kept until the reader is deleted
     /** @return 0 for OK, -1 for an exception
@@ -141,7 +146,9 @@ public:
 
 private:
     TarCounter counter;
-    const char* read_error;
+    /** Of the content of an entry, and of the archive's file
+    */
+    const char* read_error = "TAR-ERROR";
     //! reads the tar format
     struct archive* archive = nullptr;
     //! unpacks a compressed archive

@@ -32,6 +32,28 @@ try {
     A stream of an entry can be used by one call at a time. While a call is running, each other one raises
     \c "STREAM-IN-USE-ERROR" and changes nothing; the stream can be used again when the first call has ended.
 
+    If the content of an entry cannot be read, a method of the archive raises \c "TAR-ERROR", and a method of a
+    @ref Qore::Tar::TarInputStream "TarInputStream" \c "TAR-READ-ERROR"; the stream cannot be used any more then.
+
+    @section tarthreads Several Threads
+
+    An archive can be used by several threads. Each call of a @ref Qore::Tar::TarFile "TarFile" has the archive for its
+    whole work, so a call of another thread waits until it has ended. This includes
+    @ref Qore::Tar::TarFile::close() "TarFile::close()" and the deletion of the object, and writing the entry of a
+    @ref Qore::Tar::TarOutputStream "TarOutputStream" when it is closed.
+    - A thread that waits can be cancelled; the call then does nothing.
+    - @ref Qore::Tar::TarFile::setLimits() "TarFile::setLimits()" and the methods that return the limits, the path, the
+      format and the compression do not wait.
+    - A @ref Qore::Tar::TarInputStream "TarInputStream" reads the archive on its own, so it waits for no other call, and
+      no other call waits for it.
+    - Code that an archive calls, such as a progress closure or a method of its stream, can use the same archive in the
+      same thread, but not change or close it. It must not wait for another thread that uses this archive, as that one
+      waits, too.
+    - If two threads would wait for each other, because each has one archive and needs the one of the other, one of them
+      gets \c "TAR-ERROR".
+
+    @section tarpaths Unsafe Paths
+
     Path traversal attacks are detected and rejected with \c "TAR-SECURITY-ERROR":
 
     @code{.py}

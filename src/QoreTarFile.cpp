@@ -328,6 +328,10 @@ QoreTarFile::~QoreTarFile() {
 // Close the archive
 void QoreTarFile::close(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     if (closed || checkProgress(xsink)) {
         return;
     }
@@ -506,6 +510,10 @@ int QoreTarFile::checkMemory(size_t size, ExceptionSink* xsink) const {
 // Get archive as binary data
 BinaryNode* QoreTarFile::toData(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!in_memory) {
         xsink->raiseException("TAR-ERROR", "cannot get binary data from file-based archive");
         return nullptr;
@@ -585,7 +593,12 @@ int QoreTarFile::readStream(ExceptionSink* xsink) {
         if (*xsink) {
             return -1;
         }
-        if (bytes <= 0) {
+        if (bytes < 0 || bytes > TAR_BUFFER_SIZE) {
+            xsink->raiseException("TAR-ERROR", "the input stream returned " QLLD " bytes with a limit of " QLLD,
+                bytes, (int64)TAR_BUFFER_SIZE);
+            return -1;
+        }
+        if (!bytes) {
             break;
         }
         // nobody else has the buffer yet
@@ -609,7 +622,13 @@ int QoreTarFile::openRead(TarReader& reader, ExceptionSink* xsink) {
         return -1;
     }
     if (in_memory) {
-        return reader.open(getBuffer(), xsink);
+        std::shared_ptr<const TarBuffer> data = getBuffer();
+        if (write_archive && data->empty()) {
+            // the first blocks are written when they are full, or at the end
+            xsink->raiseException("TAR-ERROR", "the archive cannot be read yet: it is still being written");
+            return -1;
+        }
+        return reader.open(data, xsink);
     }
     // check filesystem sandbox access before opening file for reading
     if (!filepath.empty()) {
@@ -882,6 +901,10 @@ int64 QoreTarFile::addEntries(QoreTarFile& source, const QoreListNode* without, 
         xsink->raiseException("TAR-ERROR", "the entries of an archive cannot be added to the same archive");
         return -1;
     }
+    TarCall use(lock, source.lock, xsink);
+    if (!use) {
+        return -1;
+    }
     if (!checkOpen(xsink, true) || !source.checkOpen(xsink, false)) {
         return -1;
     }
@@ -1013,6 +1036,10 @@ bool QoreTarFile::checkOpen(ExceptionSink* xsink, bool forWrite) {
 // Get list of all entries
 QoreListNode* QoreTarFile::entries(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
@@ -1056,6 +1083,10 @@ int64 QoreTarFile::getInfoSize(const TarReader& reader) {
 // Get number of entries
 int64 QoreTarFile::count(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return -1;
+    }
     if (!checkOpen(xsink, false)) {
         return -1;
     }
@@ -1076,6 +1107,10 @@ int64 QoreTarFile::count(ExceptionSink* xsink) {
 // Check if entry exists
 bool QoreTarFile::hasEntry(const char* name, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return false;
+    }
     if (!checkOpen(xsink, false)) {
         return false;
     }
@@ -1088,6 +1123,10 @@ bool QoreTarFile::hasEntry(const char* name, ExceptionSink* xsink) {
 // Get entry info
 QoreHashNode* QoreTarFile::getEntry(const char* name, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
@@ -1103,6 +1142,10 @@ QoreHashNode* QoreTarFile::getEntry(const char* name, ExceptionSink* xsink) {
 // Read entry as binary data
 BinaryNode* QoreTarFile::read(const char* name, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
@@ -1135,6 +1178,10 @@ static bool tar_is_file(struct archive_entry* entry) {
 // Reads several files, or all, in one pass
 QoreHashNode* QoreTarFile::readAll(const QoreListNode* names, bool latest, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
@@ -1207,6 +1254,10 @@ static const char* tar_get_type(struct archive_entry* entry) {
 // Reads the data of all entries
 QoreListNode* QoreTarFile::verify(ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
@@ -1266,6 +1317,10 @@ QoreListNode* QoreTarFile::verify(ExceptionSink* xsink) {
 // Read entry as text
 QoreStringNode* QoreTarFile::readText(const char* name, const char* encoding, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     SimpleRefHolder<BinaryNode> data(read(name, xsink));
     if (*xsink || !data) {
         return nullptr;
@@ -1403,6 +1458,10 @@ struct archive_entry* QoreTarFile::newEntry(const char* name, unsigned type, int
 // Add binary data as entry
 void QoreTarFile::add(const char* name, const BinaryNode* data, const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     ArchiveEntryGuard entry(newEntry(name, AE_IFREG, 0644, opts, xsink));
     if (entry) {
         addContent(entry.get(), data ? data->getPtr() : nullptr, data ? data->size() : 0, xsink);
@@ -1412,6 +1471,10 @@ void QoreTarFile::add(const char* name, const BinaryNode* data, const QoreHashNo
 // Adds a file with the given content
 void QoreTarFile::addContent(struct archive_entry* entry, const void* data, size_t size, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     if (checkOpen(xsink, true)) {
         archive_entry_set_size(entry, size);
         writeEntry(entry, data, size, "failed to write entry", xsink);
@@ -1422,6 +1485,10 @@ void QoreTarFile::addContent(struct archive_entry* entry, const void* data, size
 void QoreTarFile::addText(const char* name, const QoreStringNode* text, const char* encoding,
                           const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     TempEncodingHelper str(text, QCS_UTF8, xsink);
     if (*xsink) {
         return;
@@ -1441,6 +1508,10 @@ bool QoreTarFile::isArchive(const struct stat& st) const {
 // Add file from filesystem
 void QoreTarFile::addFile(const char* name, const char* filepath, const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     if (!checkOpen(xsink, true)) {
         return;
     }
@@ -1473,6 +1544,10 @@ void QoreTarFile::addFile(const char* name, const char* filepath, const QoreHash
 int64 QoreTarFile::addPath(const char* name, const char* path, const QoreHashNode* opts,
                            const ResolvedCallReferenceNode* progress, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return -1;
+    }
     if (!checkOpen(xsink, true)) {
         return -1;
     }
@@ -1551,6 +1626,10 @@ int64 QoreTarFile::addPath(const char* name, const char* path, const QoreHashNod
 // Add directory entry
 void QoreTarFile::addDirectory(const char* name, const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
 
     // Ensure name ends with /
     std::string dirname = name;
@@ -1567,6 +1646,10 @@ void QoreTarFile::addDirectory(const char* name, const QoreHashNode* opts, Excep
 // Add symlink entry
 void QoreTarFile::addSymlink(const char* name, const char* target, const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     ArchiveEntryGuard entry(newEntry(name, AE_IFLNK, 0777, opts, xsink));
     if (entry && checkOpen(xsink, true)) {
         archive_entry_set_symlink(entry.get(), target);
@@ -1577,6 +1660,10 @@ void QoreTarFile::addSymlink(const char* name, const char* target, const QoreHas
 // Add hardlink entry
 void QoreTarFile::addHardlink(const char* name, const char* target, const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     ArchiveEntryGuard entry(newEntry(name, 0, 0, opts, xsink));
     if (entry && checkOpen(xsink, true)) {
         archive_entry_set_hardlink(entry.get(), target);
@@ -1587,9 +1674,14 @@ void QoreTarFile::addHardlink(const char* name, const char* target, const QoreHa
 // Extract all entries, returns list of extracted entry names
 QoreListNode* QoreTarFile::extractAll(const char* destPath, const QoreHashNode* opts,
                                        ExceptionSink* xsink,
-                                       ResolvedCallReferenceNode* progress_callback,
-                                       int64 total_entries) {
-    return extractEntries(destPath, opts, nullptr, xsink, progress_callback, total_entries);
+                                       ResolvedCallReferenceNode* progress_callback) {
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
+    // the callback gets the number of all entries: a pass over the headers only
+    int64 total = progress_callback ? count(xsink) : -1;
+    return *xsink ? nullptr : extractEntries(destPath, opts, nullptr, xsink, progress_callback, total);
 }
 
 // Writes the current entry to the file system
@@ -1660,6 +1752,10 @@ QoreListNode* QoreTarFile::extractEntries(const char* destPath, const QoreHashNo
                                           ResolvedCallReferenceNode* progress_callback,
                                           int64 total_entries) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
@@ -1894,6 +1990,10 @@ void QoreTarFile::extractEntry(const char* name, const char* destPath, const Qor
 // Extract entry to destination
 void QoreTarFile::extractTo(const char* name, const char* destination, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return;
+    }
     if (!checkOpen(xsink, false)) {
         return;
     }
@@ -2109,22 +2209,31 @@ std::string QoreTarFile::stripPathComponents(const std::string& path, int count)
 // Open an input stream for reading an entry
 QoreObject* QoreTarFile::openInputStream(const char* name, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, false)) {
         return nullptr;
     }
 
     // the stream has its own reader, so other calls do not change its position
-    std::unique_ptr<TarReader> reader(new TarReader(getLimits(), "reading a TAR archive entry",
-        "TAR-READ-ERROR"));
+    std::unique_ptr<TarReader> reader(new TarReader(getLimits(), "reading a TAR archive entry"));
     if (openRead(*reader, xsink) || findEx(*reader, name, xsink)) {
         return nullptr;
     }
+    // from here on, it is the stream that reads
+    reader->setReadError("TAR-READ-ERROR");
     return new QoreObject(QC_TARINPUTSTREAM, getProgram(), new TarInputStream(std::move(reader)));
 }
 
 // Open an output stream for writing an entry
 QoreObject* QoreTarFile::openOutputStream(const char* name, const QoreHashNode* opts, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
+    TarCall use(lock, xsink);
+    if (!use) {
+        return nullptr;
+    }
     if (!checkOpen(xsink, true)) {
         return nullptr;
     }
@@ -2163,6 +2272,9 @@ la_ssize_t QoreTarFile::memory_write_callback(struct archive* a, void* client_da
     if (self->memory_buffer.use_count() > 1) {
         // a stream reads it
         self->memory_buffer = std::make_shared<TarBuffer>(*self->memory_buffer);
+    } else {
+        // another thread can have given it back just now: what it has read comes before what is written here
+        std::atomic_thread_fence(std::memory_order_acquire);
     }
     const char* ptr = static_cast<const char*>(buffer);
     int64 needed = self->memory_buffer->size() + length;

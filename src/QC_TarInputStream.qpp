@@ -50,8 +50,7 @@ string TarInputStream::getName() {
 
     @return binary data read, or NOTHING at EOF
 
-    @throw STREAM-CLOSED-ERROR stream is closed
-    @throw TAR-READ-ERROR error reading data
+    @throw TAR-READ-ERROR the data cannot be read; then the stream cannot be used any more
     @throw STREAM-IN-USE-ERROR another call of the stream is running
     @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
@@ -62,8 +61,7 @@ string TarInputStream::getName() {
 //! Peeks at the next byte without consuming it
 /** @return the next byte (0-255), or -1 at EOF
 
-    @throw STREAM-CLOSED-ERROR stream is closed
-    @throw TAR-READ-ERROR error peeking data
+    @throw TAR-READ-ERROR the data cannot be read; then the stream cannot be used any more
     @throw STREAM-IN-USE-ERROR another call of the stream is running
     @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */

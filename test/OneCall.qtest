@@ -1,0 +1,399 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Qore tar module: tests of archives that several threads use
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+
+%requires QUnit
+%requires Util
+%requires tar
+
+%exec-class OneCallTest
+
+#! An output stream that runs a call for the first data that it gets
+class CallingStream inherits OutputStream {
+    public {
+        *code call;
+        binary data = binary();
+    }
+
+    string getName() {
+        return "CallingStream";
+    }
+
+    bool isClosed() {
+        return False;
+    }
+
+    close() {
+    }
+
+    write(binary block) {
+        data += block;
+        if (*code run = remove call) {
+            run();
+        }
+    }
+}
+
+#! An input stream that any thread can read
+class SharedInputStream inherits InputStream {
+    public {
+        int pos = 0;
+    }
+    private {
+        binary data;
+    }
+
+    constructor(binary data) {
+        self.data = data;
+    }
+
+    *binary read(int limit) {
+        binary rv = data.substr(pos, min(limit, 700));
+        if (rv) {
+            pos += rv.size();
+            return rv;
+        }
+    }
+
+    int peek() {
+        return pos < data.size() ? data[pos] : -1;
+    }
+}
+
+public class OneCallTest inherits QUnit::Test {
+    private {
+        #! for calls that must not end: how long the test looks if one does, in milliseconds
+        const Look = 100;
+
+        const Threads = 6;
+        const Items = 40;
+
+        const Uncompressed = <TarCreateOptions>{"compression_method": TAR_CM_NONE};
+    }
+
+    constructor() : Test("OneCallTest", "1.0") {
+        addTestCase("a call waits until the one of another thread has ended", \waitTest());
+        addTestCase("a call that waits can be cancelled", \cancelTest());
+        addTestCase("an archive that is deleted ends after the call that is running", \deleteTest());
+        addTestCase("the limits can be read and set while a call is running", \limitTest());
+        addTestCase("an archive in memory that is not complete", \earlyTest());
+        addTestCase("two threads do not wait for each other", \circleTest());
+        addTestCase("three threads do not wait for each other", \longCircleTest());
+        addTestCase("many threads add entries", \addTest());
+        addTestCase("many threads read an archive that comes from a stream", \readTest());
+        addTestCase("many threads copy from one archive", \copyTest());
+        addTestCase("the calls of a stream wait for the archive", \streamTest());
+        set_return_value(main());
+    }
+
+    #! Returns an archive with the given entries
+    private static binary archive(hash<string, string> entries) {
+        TarFile tar(Uncompressed);
+        map tar.add($1.key, $1.value), entries.pairIterator();
+        return tar.toData();
+    }
+
+    #! Runs a call in another thread while an archive writes to its stream
+    /** @param other gets the archive; its result, or the code of its exception, is returned
+        @param during is run while the other call waits, with the ID of its thread and the queue for its result
+
+        @return the result of the other call and what the archive has written
+    */
+    private hash<auto> whileWriting(code other, *code during) {
+        CallingStream output();
+        TarFile tar(output, Uncompressed);
+        Queue results();
+        list<string> order = ();
+        output.call = sub () {
+            int tid = background sub () {
+                hash<auto> rv = {};
+                try {
+                    rv.value = other(tar);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.err = ex.err;
+                }
+                results.push(rv);
+            }();
+            # it waits: this call has not ended
+            assertThrows("QUEUE-TIMEOUT", \results.get(), Look);
+            if (during) {
+                during(tid, results);
+            }
+            order += "first";
+        };
+        tar.add("a", strmul("a", 100000));
+        order += "added";
+        hash<auto> rv = results.get();
+        # in this thread, everything was done when the other one got the archive
+        assertEq(("first", "added"), order);
+        delete tar;
+        return rv + {"data": output.data};
+    }
+
+    waitTest() {
+        hash<string, code> calls = {
+            "add": auto sub (TarFile tar) { tar.add("b", binary("b")); return True; },
+            "add of a text": auto sub (TarFile tar) { tar.add("b", "b"); return True; },
+            "addFile": auto sub (TarFile tar) { tar.addFile("b", get_script_path()); return True; },
+            "addPath": auto sub (TarFile tar) { return tar.addPath("b", get_script_path()) == 1; },
+            "addDirectory": auto sub (TarFile tar) { tar.addDirectory("b"); return True; },
+            "addSymlink": auto sub (TarFile tar) { tar.addSymlink("b", "a"); return True; },
+            "addHardlink": auto sub (TarFile tar) { tar.addHardlink("b", "a"); return True; },
+            "addEntries": auto sub (TarFile tar) {
+                return tar.addEntries(new TarFile(archive({"b": "b"}))) == 1;
+            },
+        };
+        foreach hash<auto> call in (calls.pairIterator()) {
+            hash<auto> rv = whileWriting(call.value);
+            assertEq({"value": True}, rv - "data", call.key);
+            TarFile tar(rv.data);
+            assertEq(("a", call.key == "addDirectory" ? "b/" : "b"), (map $1.name, tar.entries()), call.key);
+            assertEq(strmul("a", 100000), tar.readText("a"), call.key);
+        }
+        # the end of the archive, too, and what is read
+        hash<auto> rv = whileWriting(auto sub (TarFile tar) { tar.close(); return True; });
+        assertTrue(rv.value);
+        assertEq(("a",), (map $1.name, (new TarFile(rv.data)).entries()));
+        foreach hash<auto> call in ({
+            "entries": auto sub (TarFile tar) { return tar.entries(); },
+            "entryCount": auto sub (TarFile tar) { return tar.entryCount(); },
+            "hasEntry": auto sub (TarFile tar) { return tar.hasEntry("a"); },
+            "getEntry": auto sub (TarFile tar) { return tar.getEntry("a"); },
+            "read": auto sub (TarFile tar) { return tar.read("a"); },
+            "readText": auto sub (TarFile tar) { return tar.readText("a"); },
+            "readAll": auto sub (TarFile tar) { return tar.readAll(); },
+            "verify": auto sub (TarFile tar) { return tar.verify(); },
+            "extractAll": auto sub (TarFile tar) {
+                return tar.extractAll(<TarExtractOptions>{"destination": tmp_location()});
+            },
+            "extract": auto sub (TarFile tar) {
+                return call_object_method(tar, "extract", "a", <TarExtractOptions>{"destination": tmp_location()});
+            },
+            "extractTo": auto sub (TarFile tar) { return tar.extractTo("a", tmp_location() + "/x"); },
+            "getInputStream": auto sub (TarFile tar) { return tar.getInputStream("a"); },
+            "toData": auto sub (TarFile tar) { return tar.toData(); },
+        }.pairIterator()) {
+            # what was written to a stream cannot be read
+            assertEq("TAR-ERROR", whileWriting(call.value).err, call.key);
+        }
+    }
+
+    cancelTest() {
+        hash<auto> rv = whileWriting(auto sub (TarFile tar) { tar.add("b", "b"); return True; },
+            sub (int tid, Queue results) {
+                cancel_thread(tid);
+                # it ends while the first call is still running
+                results.push(results.get(30s));
+            });
+        assertEq("THREAD-CANCELLED", rv.err);
+        # the archive is not affected
+        assertEq({"a": binary(strmul("a", 100000))}, (new TarFile(rv.data)).readAll());
+    }
+
+    deleteTest() {
+        hash<auto> rv = whileWriting(auto sub (TarFile tar) { delete tar; return True; });
+        assertTrue(rv.value);
+    }
+
+    limitTest() {
+        CallingStream output();
+        TarFile tar(output, Uncompressed);
+        hash<auto> seen = {};
+        output.call = sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                tar.setLimits(new TarLimits(<TarLimitOptions>{"max_entries": 7}));
+                seen = {"limit": tar.getLimits().max_entries, "path": tar.getPath(), "format": tar.getFormat(),
+                    "compression": tar.getCompressionMethod()};
+            }();
+            # none of them waits
+            done.waitForZero();
+        };
+        tar.add("a", strmul("a", 100000));
+        assertEq({"limit": 7, "path": NOTHING, "format": TAR_FORMAT_PAX, "compression": TAR_CM_NONE}, seen);
+    }
+
+    #! What an archive in memory says while its first entry is written
+    earlyTest() {
+        TarFile tar(Uncompressed);
+        tar.add("a", "a");
+        assertThrows("TAR-ERROR", "still being written", \tar.entries());
+        # toData() writes its end
+        assertEq(tar.toData(), tar.toData());
+        assertEq(("a",), (map $1.name, tar.entries()));
+    }
+
+    #! Threads that each have one archive and then ask for the one of the next thread
+    /** The last thread that asks would close the circle: it gets an exception, and all others get what they wait for.
+    */
+    private circle(int size) {
+        list<CallingStream> streams = map new CallingStream(), xrange(size);
+        list<TarFile> archives = map new TarFile($1, Uncompressed), streams;
+        Counter ready(size);
+        Counter done(size);
+        Queue results();
+        code start = sub (int i) {
+            streams[i].call = sub () {
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    archives[(i + 1) % size].add("from-" + i, "x");
+                    results.push("added");
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ": " + ex.desc);
+                }
+            };
+            background sub () {
+                on_exit done.dec();
+                archives[i].add("own", strmul("a", 100000));
+            }();
+        };
+        map start($1), xrange(size);
+        done.waitForZero();
+        list<string> all = sort((map results.get(), xrange(size)));
+        assertRegex("^TAR-ERROR: .*waits for an archive that this thread uses", all[0]);
+        assertEq((map "added", xrange(size - 1)), all[1..]);
+        map $1.close(), archives;
+        assertEq(2 * size - 1, (foldl $1 + $2, (map (new TarFile($1.data)).entryCount(), streams)));
+    }
+
+    circleTest() {
+        # many times, as either of the two can be the last one
+        map circle(2), xrange(20);
+    }
+
+    longCircleTest() {
+        map circle(3), xrange(10);
+    }
+
+    #! Runs a call in several threads that begin together, and passes on the first exception
+    private static inThreads(code run) {
+        Counter ready(Threads);
+        Counter done(Threads);
+        Queue errors();
+        code start = sub (int i) {
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    run(i);
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(ex);
+                }
+            }();
+        };
+        map start($1), xrange(Threads);
+        done.waitForZero();
+        if (!errors.empty()) {
+            hash<ExceptionInfo> ex = errors.get();
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    addTest() {
+        foreach int method in ((TAR_CM_NONE, TAR_CM_GZIP)) {
+            TarFile tar(<TarCreateOptions>{"compression_method": method});
+            inThreads(sub (int thread) {
+                foreach int i in (xrange(Items)) {
+                    string name = sprintf("%d-%d", thread, i);
+                    switch (i % 4) {
+                        case 0: tar.add(name, binary(strmul(name, 100))); break;
+                        case 1: tar.add(name, strmul(name, 100)); break;
+                        case 2: {
+                            TarOutputStream stream = tar.getOutputStream(name);
+                            stream.write(binary(strmul(name, 100)));
+                            stream.close();
+                            break;
+                        }
+                        case 3: tar.addDirectory(name); break;
+                    }
+                }
+            });
+            TarFile result(tar.toData());
+            hash<string, binary> all = result.readAll();
+            # each entry is there once and complete, and those of a thread are in their order
+            assertEq(Threads * Items, result.entryCount());
+            assertEq(Threads * Items * 3 / 4, all.size());
+            assertEq((), (select keys all, all{$1} != binary(strmul($1, 100))));
+            list<string> names = map $1.name.split("/")[0], result.entries();
+            foreach int thread in (xrange(Threads)) {
+                assertEq((map sprintf("%d-%d", thread, $1), xrange(Items)), (select names, $1.find(thread + "-") == 0));
+            }
+        }
+    }
+
+    readTest() {
+        hash<string, string> entries = map {"e" + $1: strmul("e" + $1, 100)}, xrange(Items);
+        binary data = archive(entries);
+        SharedInputStream input(data);
+        TarFile tar(input);
+        inThreads(sub (int thread) {
+            foreach int i in (xrange(Items)) {
+                string name = "e" + ((i + thread) % Items);
+                if (tar.readText(name) != entries{name} || tar.entryCount() != Items
+                    || tar.getInputStream(name).read(MAXINT) != binary(entries{name})) {
+                    throw "WRONG-DATA", name;
+                }
+            }
+        });
+        # the first call has read the stream, which has the data only once
+        assertEq(data.size(), input.pos);
+        assertEq(data, tar.toData());
+    }
+
+    copyTest() {
+        hash<string, string> entries = map {"e" + $1: strmul("e" + $1, 100)}, xrange(Items);
+        TarFile source(new SharedInputStream(archive(entries)));
+        hash<string, int> counts = {};
+        Mutex m();
+        inThreads(sub (int thread) {
+            TarFile tar(Uncompressed);
+            tar.addEntries(source);
+            int count = (new TarFile(tar.toData())).entryCount();
+            m.lock();
+            on_exit m.unlock();
+            counts{"t" + thread} = count;
+        });
+        assertEq((map Items, xrange(Threads)), counts.values());
+    }
+
+    streamTest() {
+        # the entry is written to the archive when the stream is closed
+        hash<auto> rv = whileWriting(auto sub (TarFile tar) {
+            TarOutputStream stream = tar.getOutputStream("b");
+            stream.write(binary("b"));
+            stream.close();
+            return True;
+        });
+        assertTrue(rv.value);
+        assertEq({"a": binary(strmul("a", 100000)), "b": binary("b")}, (new TarFile(rv.data)).readAll());
+    }
+}

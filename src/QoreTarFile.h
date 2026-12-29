@@ -28,6 +28,7 @@
 #define _QORE_TAR_QORETARFILE_H
 
 #include "GlobPattern.h"
+#include "TarLock.h"
 #include "TarReader.h"
 #include "TarSource.h"
 
@@ -41,6 +42,10 @@ class TarNewFile;
 class TarDirectories;
 
 //! QoreTarFile - private data class for TarFile Qore class
+/** Each method that uses the archive has it for its whole work (TarCall), so another thread waits until the call ends.
+    What does not need this never changes after the constructor, or has a lock of its own: the limits, which can be set
+    while a call is running, and the pointer to the archive in memory, which a stream of an entry uses.
+*/
 class QoreTarFile : public AbstractPrivateData {
 public:
     //! Constructor for file-based archive
@@ -153,8 +158,7 @@ public:
     //! Extract all entries to directory, returns list of extracted entry names
     DLLLOCAL QoreListNode* extractAll(const char* destPath, const QoreHashNode* opts,
                                        ExceptionSink* xsink,
-                                       ResolvedCallReferenceNode* progress_callback = nullptr,
-                                       int64 total_entries = -1);
+                                       ResolvedCallReferenceNode* progress_callback = nullptr);
 
     //! Extract a single entry to a directory, as extractAll() extracts it
     /** the entry's path below the directory is its name; the options are those of extractAll(), except that the
@@ -192,6 +196,9 @@ private:
     class InUse;
     class CodeCall;
     class WriteGuard;
+
+    //! For one call at a time
+    TarLock lock;
 
     std::string filepath;
     TarMode mode;

@@ -96,6 +96,7 @@ public class TarLimitsTest inherits QUnit::Test {
         addTestCase("formats and compressions", \formatTest());
         addTestCase("access lists", \accessListTest());
         addTestCase("compression without content", \silentTest());
+        addTestCase("an error of the system", \systemErrorTest());
         addTestCase("entries of the same name", \sameNameTest());
         addTestCase("new archives in memory", \newArchiveTest());
         addTestCase("cancelled calls", \cancelTest());
@@ -1504,6 +1505,35 @@ public class TarLimitsTest inherits QUnit::Test {
             });
         }
         assertEq(1, (new TarFile(none.substr(0, gzip(binary()).size() * 100000) + packed)).entryCount());
+        # in the content of an entry: a call of the archive and one of a stream have the codes of their documentation
+        binary whole = archive({"a": 200000}, TAR_CM_NONE);
+        binary inside = gzip(whole.substr(0, 100000)) + none + gzip(whole.substr(100000));
+        TarFile tar(inside);
+        assertThrows("TAR-ERROR", "bytes without content", \tar.read(), "a");
+        TarInputStream stream = tar.getInputStream("a");
+        assertThrows("TAR-READ-ERROR", "bytes without content", \stream.read(), 200000);
+        assertThrows("TAR-READ-ERROR", "after an error", \stream.read(), 1);
+        # an entry behind it is not found: that is an error of the call that opens the stream
+        assertThrows("TAR-ERROR", "bytes without content", \tar.getInputStream(), "b");
+    }
+
+    #! an error of the system while the archive is read
+    systemErrorTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the file is only there on Linux");
+        }
+        string path = newDir() + "/link";
+        string good = newDir() + "/good";
+        writeData(good, archive({"a": 10}, TAR_CM_NONE));
+        symlink(good, path);
+        TarFile tar(path, "r");
+        unlink(path);
+        # it can be opened, and its start cannot be read
+        symlink("/proc/self/mem", path);
+        foreach code call in ((sub () { tar.entries(); }, sub () { tar.read("a"); },
+                sub () { tar.getInputStream("a"); })) {
+            assertThrows("TAR-ERROR", "failed to open archive for reading: Input", call);
+        }
     }
 
     sameNameTest() {
