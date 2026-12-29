@@ -395,5 +395,52 @@ public class OneCallTest inherits QUnit::Test {
         });
         assertTrue(rv.value);
         assertEq({"a": binary(strmul("a", 100000)), "b": binary("b")}, (new TarFile(rv.data)).readAll());
+
+        # a close() that is cancelled while it waits has done nothing: the entry is written by the next one
+        CallingStream output();
+        TarFile tar(output, Uncompressed);
+        TarOutputStream stream = tar.getOutputStream("b");
+        stream.write(binary("b"));
+        Queue results();
+        output.call = sub () {
+            int tid = background sub () {
+                try {
+                    stream.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                    # otherwise the next wait is cancelled, too
+                    clear_thread_cancel();
+                }
+                results.push(stream.isClosed());
+                stream.write(binary("c"));
+                stream.close();
+                results.push(stream.isClosed());
+            }();
+            assertThrows("QUEUE-TIMEOUT", \results.get(), Look);
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", results.get());
+            assertEq(False, results.get());
+            # the second one waits, too
+            assertThrows("QUEUE-TIMEOUT", \results.get(), Look);
+        };
+        tar.add("a", strmul("a", 100000));
+        assertEq(True, results.get());
+        delete tar;
+        assertEq({"a": binary(strmul("a", 100000)), "b": binary("bc")}, (new TarFile(output.data)).readAll());
+
+        # so has one in a call that cannot change the archive
+        output = new CallingStream();
+        tar = new TarFile(output, Uncompressed);
+        TarOutputStream own = tar.getOutputStream("b");
+        own.write(binary("b"));
+        output.call = sub () {
+            assertThrows("TAR-ERROR", "cannot be used in this call", \own.close());
+            assertFalse(own.isClosed());
+        };
+        tar.add("a", strmul("a", 100000));
+        own.close();
+        assertTrue(own.isClosed());
+        delete tar;
+        assertEq({"a": binary(strmul("a", 100000)), "b": binary("b")}, (new TarFile(output.data)).readAll());
     }
 }

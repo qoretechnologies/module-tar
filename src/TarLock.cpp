@@ -1,6 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
 /** @file TarLock.cpp one call at a time for the object of an archive */
-/** @file TarStreamCall.h defines the class for the calls of a stream */
 
 #include "TarLock.h"
 

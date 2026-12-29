@@ -192,6 +192,14 @@ public:
     */
     DLLLOCAL int checkMemory(size_t size, ExceptionSink* xsink) const;
 
+    //! Refuses a call from Qore code that runs in the middle of another one: a closure or a method of the stream
+    /** @return 0 for OK, -1 for an exception
+    */
+    DLLLOCAL int checkProgress(ExceptionSink* xsink) const;
+
+    //! Returns the lock, for an output stream that takes the archive before it changes itself
+    DLLLOCAL TarLock& getLock() { return lock; }
+
 private:
     class InUse;
     class CodeCall;
@@ -264,11 +272,6 @@ private:
     /** @param what what has failed
     */
     DLLLOCAL void raiseWriteError(const char* what, ExceptionSink* xsink) const;
-
-    //! Refuses a call from Qore code that runs in the middle of another one: a closure or a method of the stream
-    /** @return 0 for OK, -1 for an exception
-    */
-    DLLLOCAL int checkProgress(ExceptionSink* xsink) const;
 
     //! Returns the number of bytes that were written before they are compressed
     DLLLOCAL int64 getWritten() const {

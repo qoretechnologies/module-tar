@@ -41,16 +41,20 @@ try {
     whole work, so a call of another thread waits until it has ended. This includes
     @ref Qore::Tar::TarFile::close() "TarFile::close()" and the deletion of the object, and writing the entry of a
     @ref Qore::Tar::TarOutputStream "TarOutputStream" when it is closed.
-    - A thread that waits can be cancelled; the call then does nothing.
+    - A thread that waits can be cancelled; the call then does nothing. A @ref Qore::Tar::TarOutputStream
+      "TarOutputStream" stays open with its data then, and can be closed again.
     - @ref Qore::Tar::TarFile::setLimits() "TarFile::setLimits()" and the methods that return the limits, the path, the
       format and the compression do not wait.
     - A @ref Qore::Tar::TarInputStream "TarInputStream" reads the archive on its own, so it waits for no other call, and
       no other call waits for it.
     - Code that an archive calls, such as a progress closure or a method of its stream, can use the same archive in the
       same thread, but not change or close it. It must not wait for another thread that uses this archive, as that one
-      waits, too.
+      waits, too. This is also the case with a @ref Qore::Thread::Mutex "Mutex" that such code locks, if the thread that
+      holds it calls the archive.
     - If two threads would wait for each other, because each has one archive and needs the one of the other, one of them
       gets \c "TAR-ERROR".
+    - A child process made with @ref Qore::fork() "fork()" must not use an archive of its parent: if another thread was
+      using it at that moment, the archive never becomes free in the child.
 
     @section tarpaths Unsafe Paths
 

@@ -85,6 +85,11 @@ void TarOutputStream::close(ExceptionSink* xsink) {
     if (closed) {
         return;
     }
+    // the stream has its data and can be closed again if the archive cannot be had, or not be changed now
+    TarCall use(parent->getLock(), xsink);
+    if (!use || parent->checkProgress(xsink)) {
+        return;
+    }
 
     closed = true;
 
