@@ -31,6 +31,9 @@
 /**
     This class implements the InputStream interface for reading data from a TAR entry.
 
+    @note The stream can be used by one call at a time: while a call is running, each other one raises
+    \c STREAM-IN-USE-ERROR and changes nothing, also a call of an object that reads from the stream.
+
     @since %tar 1.0
 */
 qclass TarInputStream [arg=TarInputStream* tis; ns=Qore::Tar; vparent=InputStream];
@@ -49,6 +52,7 @@ string TarInputStream::getName() {
 
     @throw STREAM-CLOSED-ERROR stream is closed
     @throw TAR-READ-ERROR error reading data
+    @throw STREAM-IN-USE-ERROR another call of the stream is running
     @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 *binary TarInputStream::read(int limit) [flags=NAMED_ARGS] {
@@ -60,6 +64,7 @@ string TarInputStream::getName() {
 
     @throw STREAM-CLOSED-ERROR stream is closed
     @throw TAR-READ-ERROR error peeking data
+    @throw STREAM-IN-USE-ERROR another call of the stream is running
     @throw TAR-LIMIT-ERROR a limit is reached; see @ref tarlimits
 */
 int TarInputStream::peek() {
@@ -68,6 +73,8 @@ int TarInputStream::peek() {
 
 //! Returns information about the entry being read
 /** @return a @ref TarEntryInfo hash
+
+    @throw STREAM-IN-USE-ERROR another call of the stream is running
 */
 *hash<TarEntryInfo> TarInputStream::getEntryInfo() {
     return tis->getEntryInfo(xsink);

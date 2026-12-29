@@ -41,6 +41,10 @@ TarOutputStream::~TarOutputStream() {
 }
 
 void TarOutputStream::write(const void* ptr, int64 count, ExceptionSink* xsink) {
+    TarStreamCall call(in_use, getName(), xsink);
+    if (!call) {
+        return;
+    }
     TarUtf8LocaleHelper utf8_locale;
     if (closed) {
         xsink->raiseException("STREAM-CLOSED-ERROR", "stream is closed");
@@ -73,6 +77,10 @@ void TarOutputStream::write(const void* ptr, int64 count, ExceptionSink* xsink) 
 }
 
 void TarOutputStream::close(ExceptionSink* xsink) {
+    TarStreamCall call(in_use, getName(), xsink);
+    if (!call) {
+        return;
+    }
     TarUtf8LocaleHelper utf8_locale;
     if (closed) {
         return;

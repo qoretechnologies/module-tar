@@ -28,6 +28,7 @@
 #define _QORE_TAR_TAROUTPUTSTREAM_H
 
 #include "tar-module.h"
+#include "TarStreamCall.h"
 #include <vector>
 
 class QoreTarFile;
@@ -45,10 +46,13 @@ public:
     DLLLOCAL virtual void write(const void* ptr, int64 count, ExceptionSink* xsink) override;
 
 private:
+    //! true while a call is running
+    std::atomic<bool> in_use{false};
     QoreTarFile* parent;
     ArchiveEntryGuard entry;
     std::vector<char> buffer;  // Buffer data until close
-    bool closed;
+    //! can be read while a call is running
+    std::atomic<bool> closed;
 };
 
 #endif // _QORE_TAR_TAROUTPUTSTREAM_H

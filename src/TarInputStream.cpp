@@ -51,10 +51,14 @@ int TarInputStream::checkOpen(ExceptionSink* xsink) const {
 }
 
 BinaryNode* TarInputStream::readData(int64 limit, ExceptionSink* xsink) {
+    TarStreamCall call(in_use, getName(), xsink);
+    if (!call) {
+        return nullptr;
+    }
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     std::unique_ptr<char[]> buf(new char[TarReader::BlockSize]);
     while ((int64)rv->size() < limit) {
-        int64 rc = read(buf.get(), std::min<int64>(limit - rv->size(), +TarReader::BlockSize), xsink);
+        int64 rc = readIntern(buf.get(), std::min<int64>(limit - rv->size(), +TarReader::BlockSize), xsink);
         if (rc < 0) {
             return nullptr;
         }
@@ -67,6 +71,14 @@ BinaryNode* TarInputStream::readData(int64 limit, ExceptionSink* xsink) {
 }
 
 int64 TarInputStream::read(void* ptr, int64 limit, ExceptionSink* xsink) {
+    TarStreamCall call(in_use, getName(), xsink);
+    if (!call) {
+        return -1;
+    }
+    return readIntern(ptr, limit, xsink);
+}
+
+int64 TarInputStream::readIntern(void* ptr, int64 limit, ExceptionSink* xsink) {
     TarUtf8LocaleHelper utf8_locale;
     if (checkOpen(xsink)) {
         return -1;
@@ -102,6 +114,10 @@ int64 TarInputStream::read(void* ptr, int64 limit, ExceptionSink* xsink) {
 }
 
 int64 TarInputStream::peek(ExceptionSink* xsink) {
+    TarStreamCall call(in_use, getName(), xsink);
+    if (!call) {
+        return -1;
+    }
     TarUtf8LocaleHelper utf8_locale;
     if (checkOpen(xsink)) {
         return -1;
@@ -131,6 +147,10 @@ int64 TarInputStream::peek(ExceptionSink* xsink) {
 }
 
 QoreHashNode* TarInputStream::getEntryInfo(ExceptionSink* xsink) {
+    TarStreamCall call(in_use, getName(), xsink);
+    if (!call) {
+        return nullptr;
+    }
     TarUtf8LocaleHelper utf8_locale;
     struct archive_entry* entry = reader->getEntry();
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclTarEntryInfo, xsink), xsink);

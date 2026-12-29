@@ -4,6 +4,10 @@
 
     @tableofcontents
 
+    @section tar_1_3_0 tar Module Version 1.3.0
+    - a stream refuses a second call while one is running: @ref Qore::Tar::TarInputStream "TarInputStream" and
+      @ref Qore::Tar::TarOutputStream "TarOutputStream" raise \c STREAM-IN-USE-ERROR; see @ref tarerrorsguide
+
     @section tar_1_2 tar Module Version 1.2
     - added limits for what one call can read from an archive: the number of entries, the size of an entry in memory,
       the memory, the size of all that is unpacked, and how much larger than the archive it can be. A call that
