@@ -1532,7 +1532,7 @@ public class TarLimitsTest inherits QUnit::Test {
         symlink("/proc/self/mem", path);
         foreach code call in ((sub () { tar.entries(); }, sub () { tar.read("a"); },
                 sub () { tar.getInputStream("a"); })) {
-            assertThrows("TAR-ERROR", "failed to open archive for reading: Input", call);
+            assertThrows("TAR-ERROR", "failed to open archive for reading: " + strerror(EIO), call);
         }
     }
 
