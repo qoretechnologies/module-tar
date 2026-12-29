@@ -42,7 +42,6 @@ public:
     DLLLOCAL virtual const char* getName() override { return "TarInputStream"; }
     DLLLOCAL virtual int64 read(void* ptr, int64 limit, ExceptionSink* xsink) override;
     DLLLOCAL virtual int64 peek(ExceptionSink* xsink) override;
-    DLLLOCAL bool isClosed() { return closed; }
 
     //! Reads data; the memory grows with what is there
     /** @param limit the greatest number of bytes
@@ -60,7 +59,6 @@ private:
     std::unique_ptr<TarReader> reader;
     int64 entry_size;
     int64 bytes_read;
-    bool closed;
     int peek_byte;
     bool has_peek;
     //! true after an error: the position in the entry is not known

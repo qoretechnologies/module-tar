@@ -1,7 +1,7 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
 /** @file GlobPattern.h patterns for names */
 /*
-    Qore zip module
+    Qore tar module
 
     Copyright (C) 2026 Qore Technologies, s.r.o.
 

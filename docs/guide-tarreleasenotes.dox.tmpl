@@ -4,6 +4,10 @@
 
     @tableofcontents
 
+    @section tar_1_4_0 tar Module Version 1.4.0
+    - several threads can use a @ref Qore::Tar::TarFile "TarFile": a call waits until the call of another thread has
+      ended; see @ref tarthreads
+
     @section tar_1_3_0 tar Module Version 1.3.0
     - a stream refuses a second call while one is running: @ref Qore::Tar::TarInputStream "TarInputStream" and
       @ref Qore::Tar::TarOutputStream "TarOutputStream" raise \c STREAM-IN-USE-ERROR; see @ref tarerrorsguide

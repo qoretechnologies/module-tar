@@ -766,7 +766,6 @@ class AddPathTest inherits QUnit::Test {
         assertEq(2, archived(tar).entryCount());
     }
 
-    #! a stream that no variable holds is there as long as the archive needs it, also for its destructor
     #! returns the calls of an archive that aren't refused
     static list<string> getAccepted(TarFile tar) {
         TarFile other();

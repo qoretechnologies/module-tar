@@ -106,6 +106,8 @@ public class StreamInUseTest inherits QUnit::Test {
         binary data = archive(content);
         Counter opened(1);
         Counter done(1);
+        # the ends of the pipe for writing, and the error of the thread that reads
+        Queue opens();
         Queue streams();
         hash<auto> rv = {};
         background sub () {
@@ -119,16 +121,15 @@ public class StreamInUseTest inherits QUnit::Test {
                 rv.data = stream.read(content.size());
             } catch (hash<ExceptionInfo> ex) {
                 rv.err = ex.err;
+                opens.push(ex);
             }
         }();
         {
-            File f();
-            f.open2(path, O_WRONLY);
+            File f = openPipe(path, opens);
             f.write(archive(binary("x")));
         }
         opened.waitForZero();
-        File f();
-        f.open2(path, O_WRONLY);
+        File f = openPipe(path, opens);
         f.write(data.substr(0, Part));
         rv.stream = streams.get();
         {
@@ -141,6 +142,26 @@ public class StreamInUseTest inherits QUnit::Test {
             run(rv.stream);
         }
         return rv;
+    }
+
+    #! Opens the pipe for writing, which waits until it is opened for reading
+    /** If the thread that reads ends before, this ends, too, with its exception
+    */
+    private static File openPipe(string path, Queue opens) {
+        background sub () {
+            File f();
+            f.open2(path, O_WRONLY);
+            opens.push(f);
+        }();
+        auto result = opens.get();
+        if (result instanceof File) {
+            return result;
+        }
+        # the other thread must end, too: it gets a reader, which does not wait
+        File reader();
+        reader.open2(path, O_RDONLY | O_NONBLOCK);
+        opens.get();
+        throw result.err, result.desc, result.arg;
     }
 
     readTest() {

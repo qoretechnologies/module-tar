@@ -29,20 +29,15 @@
 #include <algorithm>
 
 TarInputStream::TarInputStream(std::unique_ptr<TarReader> r)
-    : reader(std::move(r)), entry_size(archive_entry_size(reader->getEntry())), bytes_read(0), closed(false),
+    : reader(std::move(r)), entry_size(archive_entry_size(reader->getEntry())), bytes_read(0),
       peek_byte(-1), has_peek(false) {
 }
 
 TarInputStream::~TarInputStream() {
     TarUtf8LocaleHelper utf8_locale;
-    closed = true;
 }
 
 int TarInputStream::checkOpen(ExceptionSink* xsink) const {
-    if (closed) {
-        xsink->raiseException("STREAM-CLOSED-ERROR", "stream is closed");
-        return -1;
-    }
     if (failed) {
         xsink->raiseException("TAR-READ-ERROR", "the stream cannot be read after an error");
         return -1;

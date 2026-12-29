@@ -60,8 +60,11 @@ nothing TarOutputStream::write(binary data) [flags=NAMED_ARGS] {
 }
 
 //! Closes the stream and writes the entry to the archive
-/** @throw STREAM-IN-USE-ERROR another call of the stream is running
-    @throw TAR-ERROR error writing entry
+/** The call waits as long as another thread uses the archive. If it is cancelled then, or if the archive cannot be
+    changed in this call (see @ref tarthreads), the stream stays open with its data, and can be closed again.
+
+    @throw STREAM-IN-USE-ERROR another call of the stream is running
+    @throw TAR-ERROR error writing entry, or the archive cannot be changed in this call
 */
 nothing TarOutputStream::close() {
     tos->close(xsink);

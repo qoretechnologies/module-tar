@@ -107,7 +107,7 @@ int TarReader::checkSilent() const {
         return 0;
     }
     // not archive_set_error(): the decompression of libarchive can set another error after it
-    sink->raiseException("TAR-ERROR", "the compression has more than " QLLD " bytes without content", +MaxSilentSize);
+    sink->raiseException(read_error, "the compression has more than " QLLD " bytes without content", +MaxSilentSize);
     return -1;
 }
 
