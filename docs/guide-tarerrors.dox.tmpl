@@ -29,6 +29,9 @@ try {
 
     A call that reaches a limit raises \c "TAR-LIMIT-ERROR"; see @ref tarlimits.
 
+    A stream of an entry can be used by one call at a time. While a call is running, each other one raises
+    \c "STREAM-IN-USE-ERROR" and changes nothing; the stream can be used again when the first call has ended.
+
     Path traversal attacks are detected and rejected with \c "TAR-SECURITY-ERROR":
 
     @code{.py}

@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Qore tar module: tests of streams that are in use
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../qlib"
+
+%requires QUnit
+%requires Util
+%requires tar
+
+%exec-class StreamInUseTest
+
+#! An output stream that runs a call for the first data that it gets
+class CallingStream inherits OutputStream {
+    public {
+        *code call;
+        binary data = binary();
+    }
+
+    string getName() {
+        return "CallingStream";
+    }
+
+    bool isClosed() {
+        return False;
+    }
+
+    close() {
+    }
+
+    write(binary block) {
+        data += block;
+        if (*code run = remove call) {
+            run();
+        }
+    }
+}
+
+public class StreamInUseTest inherits QUnit::Test {
+    private {
+        string root;
+
+        #! more than a pipe can hold, also with large pages
+        const Size = 5000000;
+
+        #! how much of the archive is written before the other calls
+        const Part = 3000000;
+    }
+
+    constructor() : Test("StreamInUseTest", "1.0") {
+        root = tmp_location() + "/tar-stream-" + get_random_string();
+        mkdir(root, 0700);
+        if (backquote(sprintf("mkfifo %s/pipe && echo ok", root)) == "ok\n") {
+            addTestCase("a second call of a stream that is read is refused", \readTest());
+            addTestCase("a stream can be deleted while it is read", \deleteTest());
+        }
+        addTestCase("a second call of a stream that is written is refused", \writeTest());
+        addTestCase("calls one after the other are accepted", \sequenceTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        system("rm -rf " + root);
+    }
+
+    #! Returns an archive with one entry, "a"
+    private static binary archive(binary data) {
+        TarFile tar(<TarCreateOptions>{"compression_method": TAR_CM_NONE});
+        tar.add("a", data);
+        return tar.toData();
+    }
+
+    #! Runs code while another thread is in read() of a stream
+    /** The archive comes from a pipe, and its writer waits: when Part bytes are written, the pipe cannot hold the rest
+        of them, so read() has taken some, and it cannot end before it gets the other bytes.
+
+        @param run gets the stream
+
+        @return what read() returned or raised, and the stream
+    */
+    private hash<auto> whileReading(binary content, code run) {
+        string path = root + "/pipe";
+        binary data = archive(content);
+        Counter opened(1);
+        Counter done(1);
+        Queue streams();
+        hash<auto> rv = {};
+        background sub () {
+            on_exit done.dec();
+            try {
+                # the archive is opened when the object is made, and for the stream
+                TarFile tar(path, "r");
+                opened.dec();
+                TarInputStream stream = tar.getInputStream("a");
+                streams.push(stream);
+                rv.data = stream.read(content.size());
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+        }();
+        {
+            File f();
+            f.open2(path, O_WRONLY);
+            f.write(archive(binary("x")));
+        }
+        opened.waitForZero();
+        File f();
+        f.open2(path, O_WRONLY);
+        f.write(data.substr(0, Part));
+        rv.stream = streams.get();
+        {
+            # the reader must end in any case
+            on_exit {
+                f.write(data.substr(Part));
+                f.close();
+                done.waitForZero();
+            }
+            run(rv.stream);
+        }
+        return rv;
+    }
+
+    readTest() {
+        binary content = binary(strmul("0123456789", Size / 10));
+        hash<auto> rv = whileReading(content, sub (TarInputStream stream) {
+            string text = "another call of this TarInputStream object is running";
+            assertThrows("STREAM-IN-USE-ERROR", text, \stream.read(), 1);
+            assertThrows("STREAM-IN-USE-ERROR", text, \stream.peek());
+            assertThrows("STREAM-IN-USE-ERROR", text, \stream.getEntryInfo());
+            # objects that read from the stream do not use its methods
+            assertThrows("STREAM-IN-USE-ERROR", text, sub () { (new StreamReader(stream)).readBinary(1); });
+            assertThrows("STREAM-IN-USE-ERROR", text, sub () { (new InputStreamLineIterator(stream)).next(); });
+            assertEq("TarInputStream", stream.getName());
+        });
+        assertNothing(rv.err);
+        assertTrue(content == rv.data, "the first call gets all data");
+        # each call has given the stream back
+        TarInputStream stream = rv.stream;
+        assertEq(-1, stream.peek());
+        assertNothing(stream.read(1));
+        assertEq(Size, stream.getEntryInfo().size);
+    }
+
+    deleteTest() {
+        binary content = binary(strmul("0123456789", Size / 10));
+        hash<auto> rv = whileReading(content, sub (TarInputStream stream) {
+            delete stream;
+        });
+        assertNothing(rv.err);
+        assertTrue(content == rv.data, "the call that is running ends as if the object was still there");
+    }
+
+    writeTest() {
+        CallingStream output();
+        TarFile tar(output, <TarCreateOptions>{"compression_method": TAR_CM_NONE});
+        TarOutputStream stream = tar.getOutputStream("a");
+        binary content = binary(strmul("0123456789", 20000));
+        stream.write(content);
+        hash<auto> seen = {};
+        output.call = sub () {
+            foreach hash<auto> i in ({
+                "write": sub () { stream.write(binary("x")); },
+                "close": sub () { stream.close(); },
+                "writer": sub () { (new StreamWriter(stream)).print("x"); },
+            }.pairIterator()) {
+                try {
+                    i.value();
+                    seen{i.key} = "accepted";
+                } catch (hash<ExceptionInfo> ex) {
+                    seen{i.key} = ex.err;
+                }
+            }
+            seen.closed = stream.isClosed();
+        };
+        # the archive writes the entry to its own stream now; a writer asks first if the stream is closed
+        stream.close();
+        assertEq({"write": "STREAM-IN-USE-ERROR", "close": "STREAM-IN-USE-ERROR",
+            "writer": "OUTPUT-STREAM-CLOSED-ERROR", "closed": True}, seen);
+        # the stream is closed, and no longer in use
+        assertThrows("STREAM-CLOSED-ERROR", \stream.write(), binary("x"));
+        stream.close();
+        tar.close();
+        TarFile copy(output.data);
+        assertEq(1, copy.entryCount());
+        assertTrue(content == copy.read("a"), "nothing was added by the calls that were refused");
+    }
+
+    sequenceTest() {
+        TarFile tar(archive(binary("abcdef")));
+        TarInputStream stream = tar.getInputStream("a");
+        assertEq(97, stream.peek());
+        assertEq(binary("ab"), stream.read(2));
+        assertEq(6, stream.getEntryInfo().size);
+        # another thread after the first one
+        Counter done(1);
+        auto data;
+        background sub () {
+            on_exit done.dec();
+            data = stream.read(2);
+        }();
+        done.waitForZero();
+        assertEq(binary("cd"), data);
+        # a call that raises an exception gives the stream back, too
+        TarInputStream damaged = (new TarFile(archive(binary(strmul("x", 200000))).substr(0, 100000)))
+            .getInputStream("a");
+        assertThrows("TAR-READ-ERROR", \damaged.read(), 200000);
+        assertThrows("TAR-READ-ERROR", "cannot be read after an error", \damaged.read(), 1);
+        # two streams of one archive do not concern each other
+        TarInputStream first = tar.getInputStream("a");
+        TarInputStream second = tar.getInputStream("a");
+        assertEq(binary("abc"), first.read(3));
+        assertEq(binary("abcdef"), second.read(10));
+        assertEq(binary("def"), first.read(10));
+    }
+}

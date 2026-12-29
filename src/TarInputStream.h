@@ -28,6 +28,7 @@
 #define _QORE_TAR_TARINPUTSTREAM_H
 
 #include "TarReader.h"
+#include "TarStreamCall.h"
 
 #include <memory>
 
@@ -53,6 +54,8 @@ public:
     DLLLOCAL QoreHashNode* getEntryInfo(ExceptionSink* xsink);
 
 private:
+    //! true while a call is running
+    std::atomic<bool> in_use{false};
     //! only this stream uses it
     std::unique_ptr<TarReader> reader;
     int64 entry_size;
@@ -65,6 +68,9 @@ private:
 
     //! Checks if the stream can be read; returns 0 for OK, -1 for an exception
     DLLLOCAL int checkOpen(ExceptionSink* xsink) const;
+
+    //! Reads data; the caller has marked the stream as in use
+    DLLLOCAL int64 readIntern(void* ptr, int64 limit, ExceptionSink* xsink);
 };
 
 #endif // _QORE_TAR_TARINPUTSTREAM_H

@@ -34,6 +34,8 @@
     @note Destroying the stream without close() discards the entry, even during exception unwinding.
     @note Data is buffered until close() is called, at which point the entry is
     written to the archive with the correct size.
+    @note The stream can be used by one call at a time: while a call is running, each other one raises
+    \c STREAM-IN-USE-ERROR and changes nothing, also a call of an object that writes to the stream.
 
     @since %tar 1.0
 */
@@ -50,6 +52,7 @@ string TarOutputStream::getName() {
 /** @param data binary data to write
 
     @throw STREAM-CLOSED-ERROR stream is closed
+    @throw STREAM-IN-USE-ERROR another call of the stream is running
     @throw TAR-WRITE-ERROR error writing data
 */
 nothing TarOutputStream::write(binary data) [flags=NAMED_ARGS] {
@@ -57,7 +60,8 @@ nothing TarOutputStream::write(binary data) [flags=NAMED_ARGS] {
 }
 
 //! Closes the stream and writes the entry to the archive
-/** @throw TAR-ERROR error writing entry
+/** @throw STREAM-IN-USE-ERROR another call of the stream is running
+    @throw TAR-ERROR error writing entry
 */
 nothing TarOutputStream::close() {
     tos->close(xsink);

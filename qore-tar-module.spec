@@ -11,7 +11,7 @@
 %bcond_without tests
 %bcond_without docs
 Name: qore-tar-module
-Version: 1.2.0
+Version: 1.2.1
 Release: 1%{?dist}
 Summary: TAR archives, compression and encryption for Qore
 License: MIT
@@ -110,6 +110,9 @@ qore-data-provider-i18n --no-color --check-source-tree --require-standard-locale
 %doc %{_docdir}/%{name}-doc/
 %endif
 %changelog
+* Tue Dec 29 2026 David Nichols <david@qore.org> - 1.2.1-1
+- Update to version 1.2.1: a stream refuses a second call while one is running.
+
 * Mon Dec 28 2026 David Nichols <david@qore.org> - 1.2.0-1
 - Update to version 1.2.0: limits for what one call can read from an archive.
 
