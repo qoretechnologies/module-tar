@@ -13,6 +13,7 @@
     @ref tardataprovider_caller_paths "Paths Given by Restricted Callers".
 
     @code{.py}
+%requires DataProvider
 %requires TarDataProvider
 
 # Get the data provider factory
@@ -23,7 +24,7 @@ AbstractDataProvider provider = factory.create();
 AbstractDataProvider createAction = provider.getChildProviderEx("archive").getChildProviderEx("create");
 
 # Or use the shorthand path navigation
-AbstractDataProvider dp = DataProvider::getFactoryObjectFromStringEx("tar{}/archive/create");
+AbstractDataProvider dp = DataProvider::getFactoryObjectFromString("tar{}/archive/create");
     @endcode
 
     @section tardpactions Available Data Provider Actions
