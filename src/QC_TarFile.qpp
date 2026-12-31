@@ -287,7 +287,7 @@ tar.close();
     @par Example: Extracting a TAR archive
     @code{.py}
 TarFile tar("backup.tar.gz", "r");
-tar.extractAll("/destination/path", {"overwrite": True});
+tar.extractAll(<TarExtractOptions>{"destination": "/destination/path", "overwrite": True});
 tar.close();
     @endcode
 
@@ -882,7 +882,7 @@ list<string> TarFile::extractAll(*hash<TarExtractOptions> options) [dom=FILESYST
     @par Example:
     @code{.py}
 TarFile tar("archive.tar.gz", "r");
-tar.extractAll(opts, sub (string name, int cur, int total) {
+tar.extractAll(<TarExtractOptions>{"destination": "/dest"}, sub (string name, int cur, int total) {
     printf("[%d/%d] %s\n", cur, total, name);
 });
     @endcode
