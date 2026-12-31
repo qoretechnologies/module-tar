@@ -25,8 +25,12 @@ endif()
 find_package(Qore 2.0 REQUIRED)
 include(GNUInstallDirs)
 
-# Find libarchive (required)
-find_package(LibArchive REQUIRED)
+# Find libarchive (required) and make sure the one that is linked has every compression write filter the module uses
+# (gzip, zstd, lz4, bzip2, xz) built in with ARCHIVE_OK, never relying on an external compressor program.  On macOS
+# this prefers a package manager's libarchive (MacPorts/Homebrew) over the filter-less system one; on Linux it uses
+# the libarchive that find_package finds, unchanged.
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(LibArchiveWithFilters)
 
 # Find OpenSSL for encryption support
 find_package(OpenSSL)

@@ -401,17 +401,45 @@ public class TarLimitsTest inherits QUnit::Test {
         # directories that are there are not counted
         extractAll(new TarFile(data), dir);
         extractAll(new TarFile(data, limits("max_entries", 4)), dir);
-        # their paths count for the memory
+        # their paths count for the memory.  On Linux the original deep path (1000 levels) fits under PATH_MAX (4096);
+        # on macOS PATH_MAX is 1024, so that path is refused as too long before the memory is counted, and the depth
+        # is scaled down there.  The macOS limits bracket the true per-directory memory model (TarLimits.cpp
+        # addDirectories: 128 * count + 2 * size) tightly: a model that keeps each directory path once (+ 1 * size) or
+        # three times (+ 3 * size) differs from the true cost by the summed directory path size, and the limits sit
+        # half of that below and above the true cost, so both of those models are refused.
+        string name;
         tar = new TarFile(<TarCreateOptions>{"compression_method": TAR_CM_GZIP});
-        string name = strmul("d/", 1000) + "f";
-        tar.add(name, binary("x"));
-        data = tar.toData();
-        dir = newDir() + "/x";
-        reached("max_memory_size", 2000000, name, "paths", sub () {
-            extractAll(new TarFile(data, limits("max_memory_size", 2000000)), dir);
-        });
-        assertFalse(is_dir(dir));
-        assertEq((name,), extractAll(new TarFile(data, limits("max_memory_size", 2500000)), dir));
+        if (PlatformOS == "Darwin") {
+            dir = newDir() + "/x";
+            # as deep as fits under PATH_MAX (1024), leaving room for the longer temporary name a file is written
+            # under before it is renamed (that path is what the module checks)
+            int levels = 400;
+            name = strmul("d/", levels) + "f";
+            tar.add(name, binary("x"));
+            data = tar.toData();
+            # the honest cost: one addDirectories call for the parent directories (128 each, plus twice the summed
+            # directory path sizes) and the file's own path kept twice
+            int ld = dir.size();
+            int size = levels * ld + levels * levels + levels;
+            int c2 = 128 * levels + 2 * size + 128 + 2 * (ld + 2 * levels + 2);
+            int mem_limit = c2 - size / 2;
+            int mem_ok = c2 + size / 2;
+            reached("max_memory_size", mem_limit, name, "paths", sub () {
+                extractAll(new TarFile(data, limits("max_memory_size", mem_limit)), dir);
+            });
+            assertFalse(is_dir(dir));
+            assertEq((name,), extractAll(new TarFile(data, limits("max_memory_size", mem_ok)), dir));
+        } else {
+            name = strmul("d/", 1000) + "f";
+            tar.add(name, binary("x"));
+            data = tar.toData();
+            dir = newDir() + "/x";
+            reached("max_memory_size", 2000000, name, "paths", sub () {
+                extractAll(new TarFile(data, limits("max_memory_size", 2000000)), dir);
+            });
+            assertFalse(is_dir(dir));
+            assertEq((name,), extractAll(new TarFile(data, limits("max_memory_size", 2500000)), dir));
+        }
         # no directories are made, so none are counted
         data = archive({"n/n/n/a": 1});
         assertThrows("TAR-ERROR", sub () {
