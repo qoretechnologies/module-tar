@@ -127,18 +127,29 @@ macro(_tar_add_prefix_candidate _label _prefix)
     unset(_cand_lib CACHE)
 endmacro()
 
-# Capture the builder's explicit libarchive choice BEFORE find_package, which populates LibArchive_LIBRARY and
-# LibArchive_INCLUDE_DIR itself: on a second configure those cache entries hold find_package's result, which must not
-# be mistaken for the builder's choice.  The capture is made once, on the first configure, and kept.
-if (NOT DEFINED _TAR_LIBARCHIVE_BUILDER_CAPTURED)
-    set(_TAR_LIBARCHIVE_BUILDER_LIB  "${LibArchive_LIBRARY}"     CACHE INTERNAL "builder-specified libarchive library")
-    set(_TAR_LIBARCHIVE_BUILDER_INC  "${LibArchive_INCLUDE_DIR}" CACHE INTERNAL "builder-specified libarchive include dir")
-    set(_TAR_LIBARCHIVE_BUILDER_ROOT "${LibArchive_ROOT}"        CACHE INTERNAL "builder-specified libarchive root")
-    set(_TAR_LIBARCHIVE_BUILDER_CAPTURED TRUE CACHE INTERNAL "libarchive builder choice captured")
+# Detect the builder's explicit libarchive choice BEFORE find_package, and do it on every configure so that a
+# corrected -DLibArchive_LIBRARY in the same build folder takes effect.  find_package fills LibArchive_LIBRARY and
+# LibArchive_INCLUDE_DIR itself, so its last result is remembered below in _TAR_LIBARCHIVE_FP_LIB /
+# _TAR_LIBARCHIVE_FP_INC: a value that is set and differs from that remembered result is the builder's, not
+# find_package's own value carried over in the cache.  LibArchive_ROOT is only ever an input to find_package, so it is
+# the builder's whenever it is set.
+set(_tar_builder_lib "")
+set(_tar_builder_inc "")
+set(_tar_builder_root "")
+if (DEFINED LibArchive_LIBRARY AND LibArchive_LIBRARY
+        AND NOT LibArchive_LIBRARY STREQUAL "${_TAR_LIBARCHIVE_FP_LIB}")
+    set(_tar_builder_lib "${LibArchive_LIBRARY}")
+endif()
+if (DEFINED LibArchive_INCLUDE_DIR AND LibArchive_INCLUDE_DIR
+        AND NOT LibArchive_INCLUDE_DIR STREQUAL "${_TAR_LIBARCHIVE_FP_INC}")
+    set(_tar_builder_inc "${LibArchive_INCLUDE_DIR}")
+endif()
+if (DEFINED LibArchive_ROOT AND LibArchive_ROOT)
+    set(_tar_builder_root "${LibArchive_ROOT}")
 endif()
 
 set(_tar_builder_choice FALSE)
-if (_TAR_LIBARCHIVE_BUILDER_LIB OR _TAR_LIBARCHIVE_BUILDER_INC OR _TAR_LIBARCHIVE_BUILDER_ROOT)
+if (_tar_builder_lib OR _tar_builder_inc OR _tar_builder_root)
     set(_tar_builder_choice TRUE)
 endif()
 
@@ -146,14 +157,22 @@ endif()
 # REQUIRED: a host where nothing is found contributes no candidate and the final fatal error reports it.
 find_package(LibArchive)
 
+# Remember find_package's own result so the next configure can tell it from a builder override, but only when the
+# builder chose nothing this time: otherwise a builder override would be stored and mistaken for find_package's value
+# on the following configure.
+if (NOT _tar_builder_choice)
+    set(_TAR_LIBARCHIVE_FP_LIB "${LibArchive_LIBRARY}" CACHE INTERNAL "last find_package libarchive library")
+    set(_TAR_LIBARCHIVE_FP_INC "${LibArchive_INCLUDE_DIR}" CACHE INTERNAL "last find_package libarchive include dir")
+endif()
+
 # the library accepted without probing (cross build or skip): the builder's explicit library if given, else the one
 # find_package found.
 set(_tar_accept_inc "")
 set(_tar_accept_lib "")
-if (_TAR_LIBARCHIVE_BUILDER_LIB)
-    set(_tar_accept_lib "${_TAR_LIBARCHIVE_BUILDER_LIB}")
-    if (_TAR_LIBARCHIVE_BUILDER_INC)
-        set(_tar_accept_inc "${_TAR_LIBARCHIVE_BUILDER_INC}")
+if (_tar_builder_lib)
+    set(_tar_accept_lib "${_tar_builder_lib}")
+    if (_tar_builder_inc)
+        set(_tar_accept_inc "${_tar_builder_inc}")
     else()
         set(_tar_accept_inc "${LibArchive_INCLUDE_DIRS}")
     endif()
@@ -239,7 +258,7 @@ if (NOT _tar_selected)
     endif()
     set(_tar_norun_hint "")
     if (_tar_any_norun)
-        set(_tar_norun_hint
+        string(CONCAT _tar_norun_hint
             "\nThe probe could not be run for at least one candidate (for example a sandboxed or non-executable build "
             "directory).  If the libarchive you are building against does have the required write filters, configure "
             "with -DTAR_SKIP_LIBARCHIVE_PROBE=ON to accept it without running the probe.")
