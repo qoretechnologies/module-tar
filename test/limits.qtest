@@ -522,7 +522,11 @@ public class TarLimitsTest inherits QUnit::Test {
     }
 
     valuesTest() {
-        assertEq("1.2.0", get_module_hash().tar.version);
+        string cmake = ReadOnlyFile::readTextFile(get_script_dir() + "/../CMakeLists.txt");
+        *list<*string> maj = (cmake =~ x/set\s*\(\s*VERSION_MAJOR\s+"?(\d+)"?\s*\)/);
+        *list<*string> min = (cmake =~ x/set\s*\(\s*VERSION_MINOR\s+"?(\d+)"?\s*\)/);
+        *list<*string> pat = (cmake =~ x/set\s*\(\s*VERSION_PATCH\s+"?(\d+)"?\s*\)/);
+        assertEq(sprintf("%s.%s.%s", maj[0], min[0], pat[0]), get_module_hash().tar.version);
         assertEq(Defaults, (new TarLimits()).get());
         assertEq(Defaults, (new TarFile()).getLimits());
         binary data = archive();

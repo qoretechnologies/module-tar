@@ -125,7 +125,7 @@ QoreNamespace TarNS("Qore::Tar");
 
 extern "C" DLLEXPORT void tar_qore_module_desc(QoreModuleInfo& mod_info) {
     mod_info.name = "tar";
-    mod_info.version = "1.2.0";
+    mod_info.version = PACKAGE_VERSION;
     mod_info.desc = "Qore TAR archive module";
     mod_info.author = "Qore Technologies, s.r.o.";
     mod_info.url = "https://github.com/qorelanguage/module-tar";

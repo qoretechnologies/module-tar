@@ -11,7 +11,7 @@
 %bcond_without tests
 %bcond_without docs
 Name: qore-tar-module
-Version: 1.4.0
+Version: 1.4.1
 Release: 1%{?dist}
 Summary: TAR archives, compression and encryption for Qore
 License: MIT
