@@ -77,6 +77,8 @@ public class TarTest inherits QUnit::Test {
         addTestCase("Error condition tests", \errorConditionTest());
         addTestCase("files whose names start with ._", \dotUnderscoreTest());
 
+        addTestCase("module version matches CMakeLists.txt", \moduleVersionTest());
+
         set_return_value(main());
     }
 
@@ -2451,5 +2453,18 @@ public class TarTest inherits QUnit::Test {
             assertEq("café", text, "readText: UTF-8 content preserved");
             tar2.close();
         }
+    }
+
+    moduleVersionTest() {
+        string cmake = ReadOnlyFile::readTextFile(get_script_dir() + "/../CMakeLists.txt");
+        *list<*string> maj = (cmake =~ x/set\s*\(\s*VERSION_MAJOR\s+"?(\d+)"?\s*\)/);
+        *list<*string> min = (cmake =~ x/set\s*\(\s*VERSION_MINOR\s+"?(\d+)"?\s*\)/);
+        *list<*string> pat = (cmake =~ x/set\s*\(\s*VERSION_PATCH\s+"?(\d+)"?\s*\)/);
+        assertEq(1, maj.size(), "VERSION_MAJOR found in CMakeLists.txt");
+        assertEq(1, min.size(), "VERSION_MINOR found in CMakeLists.txt");
+        assertEq(1, pat.size(), "VERSION_PATCH found in CMakeLists.txt");
+        string expected = sprintf("%s.%s.%s", maj[0], min[0], pat[0]);
+        assertEq(expected, get_module_hash().tar.version,
+            "tar module reports the version from CMakeLists.txt");
     }
 }

@@ -33,6 +33,10 @@ cmake .. -DCMAKE_BUILD_TYPE=debug -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
 make -j${MAKE_JOBS}
 make install
 
+# build documentation
+echo && echo "-- building docs --"
+make -j${MAKE_JOBS} docs
+
 # Verify Doxygen input validation (qore#9304)
 python3 -I "${MODULE_SRC_DIR}/test/test_check_dox_inputs.py" -v
 
