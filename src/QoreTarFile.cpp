@@ -829,7 +829,7 @@ static int getNames(const QoreListNode* list, std::unordered_set<std::string>& n
     ConstListIterator i(list);
     while (i.next()) {
         // entry names are stored and compared in UTF-8
-        TempEncodingHelper name(i.getValue().get<const QoreStringNode>(), QCS_UTF8, xsink);
+        QoreStringValueHelper name(i.getValue(), QCS_UTF8, xsink);
         if (*xsink) {
             return -1;
         }
@@ -1286,7 +1286,7 @@ QoreListNode* QoreTarFile::verify(ExceptionSink* xsink) {
             size = reader.getReturned();
             if (rc < 0) {
                 QoreValue err = read_xsink.getExceptionErr();
-                if (err.getType() != NT_STRING || strcmp(err.get<const QoreStringNode>()->c_str(), "TAR-ERROR")) {
+                if (err.getType() != NT_STRING || strcmp(QoreStringValueHelper(err)->c_str(), "TAR-ERROR")) {
                     // a limit, or the call was cancelled
                     xsink->assimilate(read_xsink);
                     return nullptr;

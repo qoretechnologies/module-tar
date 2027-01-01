@@ -821,6 +821,13 @@ class AddPathTest inherits QUnit::Test {
         return rv;
     }
 
+    #! a string that %Qore keeps inside a value, if it is short enough and a debug build of %Qore is used
+    private static string shortString(string str) {
+        return str.size() <= 6 && exists_function("dbg_make_short_string")
+            ? call_function("dbg_make_short_string", str)
+            : str;
+    }
+
     #! an archive gets the entries of another one, which is read from a stream: the stream cannot use the first one
     sourceCallTest() {
         binary empty = (new TarFile()).toData();
@@ -870,6 +877,19 @@ class AddPathTest inherits QUnit::Test {
         is.hook = NOTHING;
         assertEq(1, tar.addEntries(other));
         assertEq({"a": binary("content")}, (new TarFile(tar.toData())).readAll());
+
+        # a short error code that is made at run time, while the data of an entry are read
+        TarFile large(<TarCreateOptions>{"compression_method": TAR_CM_NONE});
+        large.add("a", strmul("x", 100000));
+        HookInputStream slow(large.toData());
+        TarFile verified(slow);
+        int parts = 0;
+        slow.hook = sub () {
+            if (++parts == 50) {
+                throw AddPathTest::shortString(sprintf("E%d", parts)), "no data";
+            }
+        };
+        assertThrows("E50", \verified.verify());
 
         # two archives from streams that use each other
         HookInputStream one(data);
