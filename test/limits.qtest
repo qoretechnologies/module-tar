@@ -163,6 +163,13 @@ public class TarLimitsTest inherits QUnit::Test {
         return tar.toData();
     }
 
+    #! a string that %Qore keeps inside a value, if it is short enough and a debug build of %Qore is used
+    private static string shortString(string str) {
+        return str.size() <= 6 && exists_function("dbg_make_short_string")
+            ? call_function("dbg_make_short_string", str)
+            : str;
+    }
+
     #! extracts one entry to a directory
     private static extractOne(TarFile tar, string name, string dir) {
         call_object_method(tar, "extract", name, <TarExtractOptions>{"destination": dir});
@@ -1635,6 +1642,18 @@ public class TarLimitsTest inherits QUnit::Test {
         TarFile copy(<TarCreateOptions>{"compression_method": TAR_CM_XZ});
         copy.add("first", binary("f"));
         assertEq(4, copy.addEntries(tar, ("a", "b", "none")));
+        # names that are made at run time, of each length around the longest string that is kept inside a value
+        {
+            list<int> sizes = (1, 2, 5, 6, 7, 8, 80);
+            TarFile source(archive(cast<hash<string, int>>(map {strmul("n", $1): $1}, sizes)));
+            foreach int size in (sizes) {
+                string name = shortString(strmul("n", size));
+                TarFile rest();
+                assertEq(sizes.size() - 1, rest.addEntries(source, name), name);
+                assertFalse((new TarFile(rest.toData())).hasEntry(name), name);
+                assertEq({name: binary(name)}, source.readAll(name), name);
+            }
+        }
         assertEq(9, copy.addEntries(source: tar));
         assertThrows("TAR-ERROR", "same archive", sub () { copy.addEntries(copy); });
         binary result = copy.toData();
