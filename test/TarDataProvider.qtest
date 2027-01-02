@@ -30,6 +30,7 @@
 
 %requires QUnit
 %requires Util
+%requires FsUtil
 %requires DataProvider
 %requires tar
 %requires TarDataProvider
@@ -58,6 +59,7 @@ public class TarDataProviderTest inherits QUnit::Test {
         addTestCase("Decompress data action tests", \decompressDataActionTest());
         addTestCase("Encrypt/decrypt action tests", \encryptDecryptActionTest());
         addTestCase("Password encryption tests", \passwordEncryptionTest());
+        addTestCase("Entry content tests", \entryContentTest());
         addTestCase("Split/join action tests", \splitJoinActionTest());
         addTestCase("Delete entry action tests", \deleteEntryActionTest());
         addTestCase("Archive directory action tests", \archiveDirectoryActionTest());
@@ -798,6 +800,42 @@ public class TarDataProviderTest inherits QUnit::Test {
                 "password": "both-provided",
             });
         }, NOTHING, "encrypt: key + password rejects both");
+    }
+
+    #! a file with empty data or text is an empty file, and one without content is refused before anything is written
+    entryContentTest() {
+        string dir = make_tmp_dir();
+        on_exit {
+            remove_tree(dir);
+        }
+        string archive = dir + "/archive.tar";
+        AbstractDataProvider archives = DataProvider::getFactory("tar").create().getChildProviderEx("archive");
+        list<hash<auto>> files = (
+            {"name": "data", "data": binary()},
+            {"name": "text", "text": ""},
+            {"name": "zero", "text": "0"},
+        );
+        foreach string action in (("create", "add")) {
+            AbstractDataProvider child = archives.getChildProviderEx(action);
+            unlink(archive);
+            child.doRequest({"archive_path": archive, "files": files});
+            TarFile tar(archive);
+            assertEq((binary(), binary(), binary("0")), (tar.read("data"), tar.read("text"), tar.read("zero")), action);
+            tar.close();
+            binary before = ReadOnlyFile::readBinaryFile(archive);
+            foreach hash<auto> file in (({"name": "x"}, {"name": "x", "data": NOTHING}, {"text": "x"})) {
+                string label = sprintf("%s, refused %d", action, $#);
+                hash<auto> request = {"archive_path": archive, "files": (files[0], file)};
+                assertThrows("TAR-ERROR", "has no", \child.doRequest(), request, label);
+                assertEq(before, ReadOnlyFile::readBinaryFile(archive), label + ": the file is as it was");
+                unlink(archive);
+                assertThrows("TAR-ERROR", "has no", \child.doRequest(), request, label);
+                assertFalse(is_file(archive), label + ": no archive");
+                File f();
+                f.open2(archive, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(before);
+            }
+        }
     }
 
     #! the format of archives that are encrypted with a password, and what is refused

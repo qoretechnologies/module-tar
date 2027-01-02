@@ -506,6 +506,7 @@ module TarDataProvider {
     - all providers have limits for what a request can read from an archive, which can be set with options when the
       provider is created; see @ref tardataprovider_limits
     - \c data/decompress, \c entry/delete and \c archive/verify read the content of the archive once for all entries
+    - \c archive/create and \c archive/add refuse a file without name or content before anything is written
     - \c archive/encrypt makes the key for a password with PBKDF2 and adds an authentication code, so a wrong password
       and a changed archive are refused; see
       @ref TarDataProvider::TarPasswordEncryption "TarPasswordEncryption". Archives that development versions encrypted
@@ -652,8 +653,25 @@ public namespace TarDataProvider {
             return;
         }
         foreach auto file in (files) {
-            if (file.typeCode() == NT_HASH && !file.data && !file.text) {
+            if (file.typeCode() == NT_HASH && !exists file.data && !exists file.text) {
                 tar_check_caller_path(sprintf("%s[%d].source_path", field, $#), file.source_path);
+            }
+        }
+    }
+
+    #! Refuses files of a request that have no name or no content, before anything is written
+    /** @param field the name of the request field with the files, for the error message
+        @param files the files; each has \c data or \c text, which can be empty, or a \c source_path
+
+        @throw TAR-ERROR a file has no name or no content
+    */
+    sub tar_check_files(string field, *list<auto> files) {
+        foreach hash<auto> file in (files) {
+            if (!exists file.name) {
+                throw "TAR-ERROR", sprintf("%s[%d] has no name", field, $#);
+            }
+            if (!exists file.data && !exists file.text && !exists file.source_path) {
+                throw "TAR-ERROR", sprintf("the file '%s' has no data, text or source path", file.name);
             }
         }
     }
