@@ -34,7 +34,7 @@ tar.extractAll(<TarExtractOptions>{"destination": "/dest"});
     The providers of the @ref tardataproviderintro "TarDataProvider" module have an option of the same name for each
     limit; it is given when a provider is created, and the requests have none:
 
-    @verbatim qdp 'tar{max_entries=1000}/archive/list' archive_path=archive.tar.gz
+    @verbatim qdp 'tar{max_entries=1000}/archive/list' dorequest archive_path=archive.tar.gz
     @endverbatim
 
     \c qtar has the option <tt>--limit</tt>, as in <tt>qtar extract --limit max_total_size=100G archive.tar.gz</tt>.

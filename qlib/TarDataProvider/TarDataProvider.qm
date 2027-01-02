@@ -464,7 +464,7 @@ module TarDataProvider {
       option is
 
     @par API Example: Extract an Archive Only Into Existing Directories
-    @verbatim qdp 'tar{}/archive/extract' archive_path=archive.tar,destination=/tmp/extract,create_directories=false
+    @verbatim qdp 'tar{}/archive/extract' dorequest archive_path=archive.tar,destination=/tmp/extract,create_directories=false
     @endverbatim
 
     @section tardataprovider_limits Limits
@@ -485,15 +485,15 @@ module TarDataProvider {
     These examples are with \c qdp, the command-line interface to the Data Provider API.
 
     @par API Example: Create an Archive
-    @verbatim qdp 'tar{}/archive/create' path=archive.tar,files='({name=readme.txt,data="Hello, World!"})'
+    @verbatim qdp 'tar{}/archive/create' dorequest 'archive_path=archive.tar,files=({name=readme.txt,text="Hello, World!"},)'
     @endverbatim
 
     @par API Example: List Archive Contents
-    @verbatim qdp 'tar{}/archive/list' path=archive.tar
+    @verbatim qdp 'tar{}/archive/list' dorequest archive_path=archive.tar
     @endverbatim
 
     @par API Example: Extract an Archive
-    @verbatim qdp 'tar{}/archive/extract' path=archive.tar,destination=/tmp/extract,overwrite=true
+    @verbatim qdp 'tar{}/archive/extract' dorequest archive_path=archive.tar,destination=/tmp/extract
     @endverbatim
 
     @subpage tardataproviderreleasenotes

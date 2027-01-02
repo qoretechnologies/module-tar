@@ -53,7 +53,7 @@ string TarOutputStream::getName() {
 
     @throw STREAM-CLOSED-ERROR stream is closed
     @throw STREAM-IN-USE-ERROR another call of the stream is running
-    @throw TAR-WRITE-ERROR error writing data
+    @throw TAR-ERROR the data of the entry is too large to be kept in memory
 */
 nothing TarOutputStream::write(binary data) [flags=NAMED_ARGS] {
     tos->write(data->getPtr(), data->size(), xsink);
