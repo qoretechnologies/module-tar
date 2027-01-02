@@ -465,7 +465,11 @@ class QTarApp {
             encrypted = callPasswordEncryption("encryptArchive", archive_data, opts.password);
         } else {
             binary key = getKey(opts);
-            binary iv = get_random_bytes(IVSize);
+            # the IV comes first and must not look like an archive that is encrypted with a password
+            binary iv;
+            do {
+                iv = get_random_bytes(IVSize);
+            } while (inlist(iv.substr(0, 4), PasswordMagics));
             binary ciphertext = encrypt(Cipher, archive_data, key, iv);
             encrypted = iv + ciphertext;
         }

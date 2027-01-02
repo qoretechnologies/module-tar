@@ -108,7 +108,11 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
                 throw "TAR-ERROR", sprintf("encryption key must be exactly %d bytes (AES-256); "
                     "got %d bytes", KeySize, key.size());
             }
-            binary iv = get_random_bytes(IVSize);
+            # the IV comes first and must not look like an archive that is encrypted with a password
+            binary iv;
+            do {
+                iv = get_random_bytes(IVSize);
+            } while (TarPasswordEncryption::isEncrypted(iv));
             encrypted_data = iv + encrypt(Cipher, archive_data, key, iv);
         } else {
             throw "TAR-ERROR", "either 'key' or 'password' must be provided";
