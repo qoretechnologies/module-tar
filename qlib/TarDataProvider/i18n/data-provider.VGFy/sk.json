@@ -824,8 +824,8 @@
           "message": "Šifrovací kľúč AES-256 (32 bajtov)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Heselný reťazec pre šifrovanie. Kľúč je odvodený pomocou HMAC-SHA256 s náhodnou soľou. Zadajte buď `key` alebo `password`, nie obidve"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Heselný reťazec pre šifrovanie. Kľúč je odvodený pomocou PBKDF2-HMAC-SHA256 s náhodnou soľou. Zadajte buď `key` alebo `password`, nie obidve"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

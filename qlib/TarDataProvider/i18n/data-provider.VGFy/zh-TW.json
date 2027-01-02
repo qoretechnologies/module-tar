@@ -824,8 +824,8 @@
           "message": "AES-256 加密金鑰 (32 位元組)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "用於加密的密碼字串。金鑰會使用帶有隨機 Salt 的 HMAC-SHA256 衍生而成。請提供 `key` 或 `password` 其中之一，切勿同時提供兩者"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "用於加密的密碼字串。金鑰會使用帶有隨機 Salt 的 PBKDF2-HMAC-SHA256 衍生而成。請提供 `key` 或 `password` 其中之一，切勿同時提供兩者"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

@@ -1272,8 +1272,8 @@
           "message": "Encryption password"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both"
         },
         "app.VGFy.action.ZGVjcnlwdC1hcmNoaXZl.display_name": {
           "source": "Decrypt archive",

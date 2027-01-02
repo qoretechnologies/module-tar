@@ -57,6 +57,7 @@ public class TarDataProviderTest inherits QUnit::Test {
         addTestCase("Compress data action tests", \compressDataActionTest());
         addTestCase("Decompress data action tests", \decompressDataActionTest());
         addTestCase("Encrypt/decrypt action tests", \encryptDecryptActionTest());
+        addTestCase("Password encryption tests", \passwordEncryptionTest());
         addTestCase("Split/join action tests", \splitJoinActionTest());
         addTestCase("Delete entry action tests", \deleteEntryActionTest());
         addTestCase("Archive directory action tests", \archiveDirectoryActionTest());
@@ -758,8 +759,8 @@ public class TarDataProviderTest inherits QUnit::Test {
             assertEq(True, pw_enc.encrypted_size > original_size,
                 "password encrypt: output larger than input");
             # Verify magic bytes
-            assertEq(<54454E43>, pw_enc.encrypted_data.substr(0, 4),
-                "password encrypt: TENC magic present");
+            assertEq(<54454e50>, pw_enc.encrypted_data.substr(0, 4),
+                "password encrypt: TENP magic present");
 
             hash<auto> pw_dec = decryptProvider.doRequest({
                 "encrypted_data": pw_enc.encrypted_data,
@@ -797,6 +798,85 @@ public class TarDataProviderTest inherits QUnit::Test {
                 "password": "both-provided",
             });
         }, NOTHING, "encrypt: key + password rejects both");
+    }
+
+    #! the format of archives that are encrypted with a password, and what is refused
+    passwordEncryptionTest() {
+        TarFile tar();
+        tar.add("file", binary("invented content"));
+        binary archive = tar.toData();
+        string password = "invented \u00e4\u20ac";
+        binary data = TarPasswordEncryption::encryptArchive(archive, password);
+
+        # the parts of the format, read without the class
+        assertEq(<54454e5001000927c0>, data.substr(0, 9), "magic, version and iterations");
+        int code_start = data.size() - 32;
+        binary derived = pbkdf2("sha256", password, data.substr(9, 16), 600000, 64);
+        assertEq(hmac("sha256", data.substr(0, code_start), derived.substr(32)), data.substr(code_start), "the code");
+        assertEq(archive, decrypt_to_binary("aes-256-cbc", data.substr(41, code_start - 41), derived.substr(0, 32),
+            data.substr(25, 16)), "the content");
+
+        assertEq(archive, TarPasswordEncryption::decryptArchive(data, password), "round trip");
+        assertEq(archive, TarPasswordEncryption::decryptArchive(data, convert_encoding(password, "UTF-16")),
+            "the encoding of the password is not relevant");
+        assertTrue(data != TarPasswordEncryption::encryptArchive(archive, password), "each salt is new");
+        binary none = TarPasswordEncryption::encryptArchive(binary(), "p");
+        assertEq(binary(), TarPasswordEncryption::decryptArchive(none, "p"), "no content");
+        assertThrows("TAR-ERROR", "password is empty", \TarPasswordEncryption::encryptArchive(), (archive, ""));
+
+        AbstractDataProvider decrypt = DataProvider::getFactory("tar").create().getChildProviderEx("archive")
+            .getChildProviderEx("decrypt");
+        code refused = sub (string err, string desc, binary changed, string label, string pw = password) {
+            assertThrows(err, desc, \TarPasswordEncryption::decryptArchive(), (changed, pw), label);
+            assertThrows(err, desc, \decrypt.doRequest(), {"encrypted_data": changed, "password": pw},
+                label + ", provider");
+        };
+        # data with other bytes at the offset
+        code change = binary sub (int offset, binary bytes) {
+            return data.substr(0, offset) + bytes + data.substr(offset + bytes.size());
+        };
+        # data with one bit changed at the offset
+        code flip = binary sub (int offset) {
+            return change(offset, (hextoint(data.substr(offset, 1).toHex()) ^ 1).encodeMsb(1));
+        };
+
+        # the password is wrong, or any part was changed: always the same error
+        string wrong = "the password is wrong, or the encrypted archive was changed";
+        refused("DECRYPT-ERROR", wrong, data, "another password", "invented");
+        foreach hash<auto> part in ({
+            "iterations": 8, "salt": 9, "last byte of the salt": 24, "vector": 25, "last byte of the vector": 40,
+            "content": 41, "last byte of the content": code_start - 1, "code": code_start,
+            "last byte of the code": data.size() - 1,
+        }.pairIterator()) {
+            refused("DECRYPT-ERROR", wrong, flip(part.value), part.key);
+        }
+        refused("DECRYPT-ERROR", wrong, data + <00>, "a byte more");
+        refused("DECRYPT-ERROR", wrong, data.substr(0, data.size() - 1), "a byte less");
+        refused("DECRYPT-ERROR", wrong, change(5, 1.encodeMsb(4)), "the lowest number of iterations");
+
+        # refused before a key is made
+        string format = "TAR-ENCRYPTION-FORMAT-ERROR";
+        refused(format, "version 0", change(4, <00>), "version 0");
+        refused(format, "version 2", change(4, <02>), "version 2");
+        refused(format, "0 iterations", change(5, 0.encodeMsb(4)), "no iterations");
+        refused(format, "10000001 iterations", change(5, 10000001.encodeMsb(4)), "one iteration too many");
+        refused(format, "4294967295 iterations", change(5, <ffffffff>), "the largest number");
+        refused(format, "not complete", data.substr(0, 88), "a byte less than the smallest archive");
+        refused(format, "not complete", data.substr(0, 4), "only the magic");
+
+        # the old format of development versions
+        binary salt = get_random_bytes(16);
+        binary iv = get_random_bytes(16);
+        binary old = <54454e43> + salt + iv
+            + encrypt("aes-256-cbc", archive, hmac("sha256", salt, password), iv);
+        refused(format, "development version", old, "the old format");
+        refused(format, "development version", <54454e43>, "only the old magic");
+
+        # data that is not encrypted with a password
+        assertThrows(format, "not an archive", \TarPasswordEncryption::decryptArchive(), (archive, password));
+        assertThrows(format, "not an archive", \TarPasswordEncryption::decryptArchive(), (binary(), password));
+        assertEq((True, True, False, False),
+            (map TarPasswordEncryption::isEncrypted($1), (data, old, archive, binary())));
     }
 
     # Test split/join actions

@@ -824,8 +824,8 @@
           "message": "Clave de cifrado AES-256 (32 bytes)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Una cadena de contraseña para el cifrado. La clave se deriva mediante HMAC-SHA256 con una sal aleatoria. Proporcione `key` o `password`, no ambos"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Una cadena de contraseña para el cifrado. La clave se deriva mediante PBKDF2-HMAC-SHA256 con una sal aleatoria. Proporcione `key` o `password`, no ambos"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

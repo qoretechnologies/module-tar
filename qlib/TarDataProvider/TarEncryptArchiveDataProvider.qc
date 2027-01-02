@@ -36,7 +36,9 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
                 "PBKDF2-HMAC-SHA256\n\n"
                 "The output format depends on the mode:\n"
                 "- Key mode: `[16-byte IV] + [ciphertext]`\n"
-                "- Password mode: `[4-byte magic \"TENC\"] + [16-byte salt] + [16-byte IV] + [ciphertext]`",
+                "- Password mode: a header with the format version, the number of iterations, the salt and the IV, "
+                "then the ciphertext and an HMAC-SHA256 authentication code; `archive/decrypt` and `qtar decrypt` "
+                "read it",
             "type": "TarEncryptArchiveDataProvider",
             "constructor_options": TarDataProviderBase::ConstructorOptions,
             "supports_request": True,
@@ -51,10 +53,6 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
         const IVSize = 16;
         #! Cipher algorithm identifier
         const Cipher = "aes-256-cbc";
-        #! Salt size for password-based key derivation
-        const SaltSize = 16;
-        #! Magic bytes identifying password-based encryption envelope
-        const PasswordMagic = <54454E43>;  # "TENC"
     }
 
     constructor(*hash<auto> opts) : TarDataProviderBase(opts) {
@@ -80,12 +78,6 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
         return new TarEncryptArchiveResponseDataType();
     }
 
-    #! Derive encryption key from password and salt using iterated HMAC-SHA256
-    static binary deriveKey(string password, binary salt) {
-        # Use HMAC-SHA256(salt, password) which produces exactly 32 bytes (AES-256 key size)
-        return hmac("sha256", salt, password);
-    }
-
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths and locations in the request are the caller's input, also for the code that a host-created
         # provider was lent to: refused before anything is read or written if that code is restricted (issue #6)
@@ -103,32 +95,23 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
                 "must be provided";
         }
 
-        binary key;
-        binary envelope_prefix = binary();
-
+        binary encrypted_data;
         if (req.password) {
             if (req.key) {
                 throw "TAR-ERROR", "provide either 'key' or 'password', not both";
             }
-            # Password mode: derive key via PBKDF2
-            binary salt = get_random_bytes(SaltSize);
-            key = deriveKey(req.password, salt);
-            envelope_prefix = PasswordMagic + salt;
+            encrypted_data = TarPasswordEncryption::encryptArchive(archive_data, req.password);
         } else if (req.key) {
-            # Key mode
-            key = req.key;
+            binary key = req.key;
             if (key.size() != KeySize) {
                 throw "TAR-ERROR", sprintf("encryption key must be exactly %d bytes (AES-256); "
                     "got %d bytes", KeySize, key.size());
             }
+            binary iv = get_random_bytes(IVSize);
+            encrypted_data = iv + encrypt(Cipher, archive_data, key, iv);
         } else {
             throw "TAR-ERROR", "either 'key' or 'password' must be provided";
         }
-
-        binary iv = get_random_bytes(IVSize);
-        binary ciphertext = encrypt(Cipher, archive_data, key, iv);
-
-        binary encrypted_data = envelope_prefix + iv + ciphertext;
 
         return {
             "encrypted_data": encrypted_data,
@@ -175,7 +158,7 @@ public class TarEncryptArchiveRequestDataType inherits HashDataType {
                 "display_name": "Password",
                 "short_desc": "Encryption password",
                 "desc": "A password string for encryption. The key is derived using "
-                    "HMAC-SHA256 with a random salt. Provide either `key` or `password`, "
+                    "PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, "
                     "not both",
             },
         };

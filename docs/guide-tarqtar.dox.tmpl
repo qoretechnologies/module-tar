@@ -76,6 +76,8 @@ qtar info archive.tar.gz
 # Encrypt/decrypt
 qtar encrypt archive.tar archive.tar.enc --gen-key
 qtar decrypt archive.tar.enc archive.tar -k <hex-key>
+qtar encrypt archive.tar archive.tar.enc -p <password>
+qtar decrypt archive.tar.enc archive.tar -p <password>
 
 # Verify archive integrity
 qtar verify backup.tar.gz

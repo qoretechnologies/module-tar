@@ -824,8 +824,8 @@
           "message": "Klucz szyfrowania AES-256 (32 bajty)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Ciąg znaków hasła do szyfrowania. Klucz jest generowany przy użyciu HMAC-SHA256 z losową solą. Podaj albo `key`, albo `password`, ale nie oba"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Ciąg znaków hasła do szyfrowania. Klucz jest generowany przy użyciu PBKDF2-HMAC-SHA256 z losową solą. Podaj albo `key`, albo `password`, ale nie oba"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

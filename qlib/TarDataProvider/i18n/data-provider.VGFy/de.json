@@ -824,8 +824,8 @@
           "message": "AES-256-Verschlüsselungsschlüssel (32 Bytes)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Eine Passwort-Zeichenkette für die Verschlüsselung. Der Schlüssel wird mittels HMAC-SHA256 mit einem zufälligen Salt abgeleitet. Geben Sie entweder `key` oder `password` an, nicht beide"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Eine Passwort-Zeichenkette für die Verschlüsselung. Der Schlüssel wird mittels PBKDF2-HMAC-SHA256 mit einem zufälligen Salt abgeleitet. Geben Sie entweder `key` oder `password` an, nicht beide"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

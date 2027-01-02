@@ -505,6 +505,10 @@ module TarDataProvider {
     - all providers have limits for what a request can read from an archive, which can be set with options when the
       provider is created; see @ref tardataprovider_limits
     - \c data/decompress, \c entry/delete and \c archive/verify read the content of the archive once for all entries
+    - \c archive/encrypt makes the key for a password with PBKDF2 and adds an authentication code, so a wrong password
+      and a changed archive are refused; see
+      @ref TarDataProvider::TarPasswordEncryption "TarPasswordEncryption". Archives that development versions encrypted
+      with a password are refused with \c TAR-ENCRYPTION-FORMAT-ERROR
 
     @section tardataproviderv10 TarDataProvider Module Version 1.0
     - initial release

@@ -824,8 +824,8 @@
           "message": "AES-256暗号化キー (32バイト)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "暗号化用のパスワード文字列。キーはランダムソルトを使用したHMAC-SHA256で派生されます。`key`または`password`のいずれか一方のみを指定してください"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "暗号化用のパスワード文字列。キーはランダムソルトを使用したPBKDF2-HMAC-SHA256で派生されます。`key`または`password`のいずれか一方のみを指定してください"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

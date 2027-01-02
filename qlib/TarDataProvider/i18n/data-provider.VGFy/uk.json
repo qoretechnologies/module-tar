@@ -824,8 +824,8 @@
           "message": "Ключ шифрування AES-256 (32 байти)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Рядок пароля для шифрування. Ключ створюється за допомогою HMAC-SHA256 із випадковою сіллю. Вкажіть або `key`, або `password`, але не обидва"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Рядок пароля для шифрування. Ключ створюється за допомогою PBKDF2-HMAC-SHA256 із випадковою сіллю. Вкажіть або `key`, або `password`, але не обидва"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",
