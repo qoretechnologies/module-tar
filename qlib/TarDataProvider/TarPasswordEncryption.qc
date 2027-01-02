@@ -82,7 +82,8 @@ public class TarPasswordEncryption {
         @throw TAR-ERROR the password is empty
     */
     static binary encryptArchive(binary archive, string password) {
-        if (!password) {
+        # not "if (!password)": the string "0" is a password
+        if (password == "") {
             throw "TAR-ERROR", "the password is empty";
         }
         binary salt = get_random_bytes(SaltSize);

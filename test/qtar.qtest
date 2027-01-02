@@ -337,6 +337,18 @@ public class QtarCliTest inherits QUnit::Test {
         assertEq(0, r.rc, "decrypt: " + r.output);
         assertEq(content, ReadOnlyFile::readBinaryFile(decrypted), "provider to qtar");
 
+        # the string "0" is a password, and an empty one is refused
+        r = run(sprintf("encrypt %s %s -p 0", archive, encrypted));
+        assertEq(0, r.rc, "encrypt with 0: " + r.output);
+        r = run(sprintf("decrypt %s %s -p 0", encrypted, decrypted));
+        assertEq(0, r.rc, "decrypt with 0: " + r.output);
+        assertEq(content, ReadOnlyFile::readBinaryFile(decrypted), "the password 0");
+        unlink(encrypted);
+        r = run(sprintf("encrypt %s %s -p ''", archive, encrypted));
+        assertEq(1, r.rc, "encrypt, empty password");
+        assertTrue(r.output.find("the password is empty") >= 0, r.output);
+        assertFalse(is_file(encrypted), "no file");
+
         # what cannot be decrypted writes no file, and leaves one that is there as it is
         foreach hash<auto> i in ((
             {"data": data, "args": "-p wrong", "error": "password is wrong"},

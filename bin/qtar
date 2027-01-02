@@ -461,7 +461,7 @@ class QTarApp {
         binary archive_data = ReadOnlyFile::readBinaryFile(input_path);
 
         binary encrypted;
-        if (opts.password) {
+        if (exists opts.password) {
             encrypted = callPasswordEncryption("encryptArchive", archive_data, opts.password);
         } else {
             binary key = getKey(opts);
@@ -510,9 +510,9 @@ class QTarApp {
         binary encrypted = ReadOnlyFile::readBinaryFile(input_path);
 
         binary archive_data;
-        if (opts.password || inlist(encrypted.substr(0, 4), PasswordMagics)) {
+        if (exists opts.password || inlist(encrypted.substr(0, 4), PasswordMagics)) {
             # Password mode (auto-detected or explicit)
-            if (!opts.password) {
+            if (!exists opts.password) {
                 throw "TAR-ERROR", "encrypted file uses password-based encryption; use -p <password>";
             }
             archive_data = callPasswordEncryption("decryptArchive", encrypted, opts.password);

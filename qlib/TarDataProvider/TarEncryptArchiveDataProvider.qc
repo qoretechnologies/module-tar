@@ -96,7 +96,7 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
         }
 
         binary encrypted_data;
-        if (req.password) {
+        if (exists req.password) {
             if (req.key) {
                 throw "TAR-ERROR", "provide either 'key' or 'password', not both";
             }

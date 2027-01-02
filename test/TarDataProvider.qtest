@@ -823,6 +823,19 @@ public class TarDataProviderTest inherits QUnit::Test {
         binary none = TarPasswordEncryption::encryptArchive(binary(), "p");
         assertEq(binary(), TarPasswordEncryption::decryptArchive(none, "p"), "no content");
         assertThrows("TAR-ERROR", "password is empty", \TarPasswordEncryption::encryptArchive(), (archive, ""));
+        {
+            AbstractDataProvider archives = DataProvider::getFactory("tar").create().getChildProviderEx("archive");
+            AbstractDataProvider encrypt = archives.getChildProviderEx("encrypt");
+            assertThrows("TAR-ERROR", "password is empty", \encrypt.doRequest(), {
+                "archive_data": archive,
+                "password": "",
+            });
+            # the string "0" is a password
+            assertEq(archive, archives.getChildProviderEx("decrypt").doRequest({
+                "encrypted_data": encrypt.doRequest({"archive_data": archive, "password": "0"}).encrypted_data,
+                "password": "0",
+            }).archive_data, "the password \"0\"");
+        }
 
         AbstractDataProvider decrypt = DataProvider::getFactory("tar").create().getChildProviderEx("archive")
             .getChildProviderEx("decrypt");

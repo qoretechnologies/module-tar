@@ -86,7 +86,7 @@ public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
         binary archive_data;
         # the mode is detected from the first bytes
         if (TarPasswordEncryption::isEncrypted(encrypted_data)) {
-            if (!req.password) {
+            if (!exists req.password) {
                 throw "TAR-ERROR", "encrypted data uses password-based encryption; "
                     "provide 'password' to decrypt";
             }
@@ -98,7 +98,7 @@ public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
         } else {
             # Key mode
             if (!req.key) {
-                if (req.password) {
+                if (exists req.password) {
                     throw "TAR-ERROR", "encrypted data uses key-based encryption; "
                         "provide 'key' not 'password'";
                 }
