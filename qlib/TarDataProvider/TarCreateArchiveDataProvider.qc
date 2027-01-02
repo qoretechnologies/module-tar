@@ -68,6 +68,7 @@ public class TarCreateArchiveDataProvider inherits TarDataProviderBase {
         tar_check_caller_path("archive_path", req.archive_path);
         tar_check_caller_location("output_location", req.output_location);
         tar_check_caller_source_paths("files", req.files);
+        tar_check_files("files", req.files);
         if (req.require_entries) {
             if (!req.files && !req.directories) {
                 throw "ASSERTION-ERROR", "At least one of 'files' or 'directories' must be provided";
@@ -108,10 +109,8 @@ public class TarCreateArchiveDataProvider inherits TarDataProviderBase {
                     tar.add(name, file.data);
                 } else if (exists file.text) {
                     tar.add(name, file.text);
-                } else if (file.source_path) {
-                    tar.addFile(name, file.source_path);
                 } else {
-                    throw "TAR-ERROR", sprintf("the file '%s' has no data, text or source path", name);
+                    tar.addFile(name, file.source_path);
                 }
                 entry_count++;
             }

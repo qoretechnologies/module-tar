@@ -768,8 +768,8 @@
           "message": "아카이브에서 항목 삭제"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "tar 아카이브를 AES-256-CBC로 암호화합니다. 출력 형식은 `16`바이트 임의 IV 뒤에 ciphertext가 붙는 형태입니다."
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "tar 아카이브를 AES-256-CBC로 암호화합니다. 출력 형식은 `16`바이트 임의 IV 뒤에 ciphertext가 붙는 형태입니다. `key`를 사용하면 인증 코드가 없으므로 변경된 아카이브가 항상 감지되지는 않습니다. `password`를 사용하면 인증 코드가 있습니다."
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",
@@ -824,8 +824,8 @@
           "message": "AES-256 암호화 키(32바이트)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "암호화를 위한 비밀번호 문자열입니다. 키는 임의 Salt를 사용하는 HMAC-SHA256으로 파생됩니다. `key` 또는 `password` 중 하나만 제공해야 하며, 둘 다 제공해서는 안 됩니다."
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "암호화를 위한 비밀번호 문자열입니다. 키는 임의 Salt를 사용하는 PBKDF2-HMAC-SHA256으로 파생됩니다. `key` 또는 `password` 중 하나만 제공해야 하며, 둘 다 제공해서는 안 됩니다."
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

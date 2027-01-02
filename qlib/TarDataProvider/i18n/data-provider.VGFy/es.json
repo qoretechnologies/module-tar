@@ -768,8 +768,8 @@
           "message": "Eliminar entrada del archivo"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "Cifrar un archivo tar con AES-256-CBC. El formato de salida es un IV aleatorio de `16` bytes seguido del texto cifrado"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "Cifrar un archivo tar con AES-256-CBC. El formato de salida es un IV aleatorio de `16` bytes seguido del texto cifrado. Con `key` no hay código de autenticación, por lo que no siempre se detecta un archivo modificado; con `password` sí lo hay"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",
@@ -824,8 +824,8 @@
           "message": "Clave de cifrado AES-256 (32 bytes)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Una cadena de contraseña para el cifrado. La clave se deriva mediante HMAC-SHA256 con una sal aleatoria. Proporcione `key` o `password`, no ambos"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Una cadena de contraseña para el cifrado. La clave se deriva mediante PBKDF2-HMAC-SHA256 con una sal aleatoria. Proporcione `key` o `password`, no ambos"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

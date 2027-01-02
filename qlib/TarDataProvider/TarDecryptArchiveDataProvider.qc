@@ -31,7 +31,7 @@ public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
             "name": "decrypt",
             "desc": "Decrypt a TAR archive encrypted with AES-256-CBC.\n\n"
                 "Auto-detects the encryption mode from the envelope:\n"
-                "- **Password mode**: detected by `TENC` magic bytes at the start\n"
+                "- **Password mode**: detected by the `TENP` magic bytes at the start\n"
                 "- **Key mode**: assumes `[IV] + [ciphertext]` format\n\n"
                 "Provide the same `key` or `password` that was used for encryption",
             "type": "TarDecryptArchiveDataProvider",
@@ -83,16 +83,10 @@ public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
                 "'encrypted_location' must be provided";
         }
 
-        binary key;
-        binary iv;
-        binary ciphertext;
-
-        # Auto-detect password vs key mode from magic bytes
-        bool password_mode = encrypted_data.size() >= 4
-            && encrypted_data.substr(0, 4) == TarEncryptArchiveDataProvider::PasswordMagic;
-
-        if (password_mode) {
-            if (!req.password) {
+        binary archive_data;
+        # the mode is detected from the first bytes
+        if (TarPasswordEncryption::isEncrypted(encrypted_data)) {
+            if (!exists req.password) {
                 throw "TAR-ERROR", "encrypted data uses password-based encryption; "
                     "provide 'password' to decrypt";
             }
@@ -100,31 +94,17 @@ public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
                 throw "TAR-ERROR", "encrypted data uses password-based encryption; "
                     "provide 'password' not 'key'";
             }
-
-            int min_size = 4 + TarEncryptArchiveDataProvider::SaltSize
-                + TarEncryptArchiveDataProvider::IVSize + 16;
-            if (encrypted_data.size() < min_size) {
-                throw "TAR-ERROR", sprintf("encrypted data too small for password mode; "
-                    "minimum %d bytes, got %d", min_size, encrypted_data.size());
-            }
-
-            binary salt = encrypted_data.substr(4, TarEncryptArchiveDataProvider::SaltSize);
-            iv = encrypted_data.substr(4 + TarEncryptArchiveDataProvider::SaltSize,
-                TarEncryptArchiveDataProvider::IVSize);
-            ciphertext = encrypted_data.substr(4 + TarEncryptArchiveDataProvider::SaltSize
-                + TarEncryptArchiveDataProvider::IVSize);
-
-            key = TarEncryptArchiveDataProvider::deriveKey(req.password, salt);
+            archive_data = TarPasswordEncryption::decryptArchive(encrypted_data, req.password);
         } else {
             # Key mode
             if (!req.key) {
-                if (req.password) {
+                if (exists req.password) {
                     throw "TAR-ERROR", "encrypted data uses key-based encryption; "
                         "provide 'key' not 'password'";
                 }
                 throw "TAR-ERROR", "either 'key' or 'password' must be provided";
             }
-            key = req.key;
+            binary key = req.key;
             if (key.size() != TarEncryptArchiveDataProvider::KeySize) {
                 throw "TAR-ERROR", sprintf("decryption key must be exactly %d bytes (AES-256); "
                     "got %d bytes", TarEncryptArchiveDataProvider::KeySize, key.size());
@@ -136,20 +116,18 @@ public class TarDecryptArchiveDataProvider inherits TarDataProviderBase {
                     "got %d", min_size, encrypted_data.size());
             }
 
-            iv = encrypted_data.substr(0, TarEncryptArchiveDataProvider::IVSize);
-            ciphertext = encrypted_data.substr(TarEncryptArchiveDataProvider::IVSize);
+            binary iv = encrypted_data.substr(0, TarEncryptArchiveDataProvider::IVSize);
+            binary ciphertext = encrypted_data.substr(TarEncryptArchiveDataProvider::IVSize);
+            try {
+                archive_data = decrypt_to_binary(TarEncryptArchiveDataProvider::Cipher,
+                    ciphertext, key, iv);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "DECRYPT-ERROR", sprintf("failed to decrypt archive: %s: %s",
+                    ex.err, ex.desc);
+            }
         }
 
-        binary archive_data;
-        try {
-            archive_data = decrypt_to_binary(TarEncryptArchiveDataProvider::Cipher,
-                ciphertext, key, iv);
-        } catch (hash<ExceptionInfo> ex) {
-            throw "DECRYPT-ERROR", sprintf("failed to decrypt archive: %s: %s",
-                ex.err, ex.desc);
-        }
-
-        # AES-CBC is not authenticated; a wrong key can produce valid padding.
+        # AES-CBC with a key is not authenticated; a wrong key can produce valid padding.
         # The decrypted payload must still be a valid tar archive.
         try {
             TarFile tar(archive_data, limits);

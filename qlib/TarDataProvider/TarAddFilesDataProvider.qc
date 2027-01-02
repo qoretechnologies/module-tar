@@ -67,6 +67,7 @@ public class TarAddFilesDataProvider inherits TarDataProviderBase {
         # provider was lent to: refused before anything is read or written if that code is restricted (issue #6)
         tar_check_caller_path("archive_path", req.archive_path);
         tar_check_caller_source_paths("files", req.files);
+        tar_check_files("files", req.files);
         @debug {
             printf("TarAddFiles: archive_path=%y files_count=%d\n",
                 req.archive_path, req.files.size());
@@ -91,10 +92,8 @@ public class TarAddFilesDataProvider inherits TarDataProviderBase {
                     tar.add(name, file.data);
                 } else if (exists file.text) {
                     tar.add(name, file.text);
-                } else if (file.source_path) {
-                    tar.addFile(name, file.source_path);
                 } else {
-                    throw "TAR-ERROR", sprintf("the file '%s' has no data, text or source path", name);
+                    tar.addFile(name, file.source_path);
                 }
                 added_count++;
             }

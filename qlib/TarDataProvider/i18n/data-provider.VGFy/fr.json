@@ -768,8 +768,8 @@
           "message": "Supprimer une entrée de l'archive"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "Chiffrer une archive tar avec AES-256-CBC. Le format de sortie est un IV aléatoire de `16` octets suivi du texte chiffré"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "Chiffrer une archive tar avec AES-256-CBC. Le format de sortie est un IV aléatoire de `16` octets suivi du texte chiffré. Avec `key`, il n'y a pas de code d'authentification ; une archive modifiée n'est donc pas toujours détectée ; avec `password`, il y en a un"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",
@@ -824,8 +824,8 @@
           "message": "Clé de chiffrement AES-256 (32 octets)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "Une chaîne de mot de passe pour le chiffrement. La clé est dérivée en utilisant HMAC-SHA256 avec un sel aléatoire. Fournissez soit `key`, soit `password`, mais pas les deux"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "Une chaîne de mot de passe pour le chiffrement. La clé est dérivée en utilisant PBKDF2-HMAC-SHA256 avec un sel aléatoire. Fournissez soit `key`, soit `password`, mais pas les deux"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

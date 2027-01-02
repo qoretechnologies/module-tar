@@ -768,8 +768,8 @@
           "message": "アーカイブからエントリを削除"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "AES-256-CBCでtarアーカイブを暗号化します。出力形式は`16`バイトのランダムIVとそれに続く暗号文です"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "AES-256-CBCでtarアーカイブを暗号化します。出力形式は`16`バイトのランダムIVとそれに続く暗号文です。`key`の場合は認証コードがないため、変更されたアーカイブが常に検出されるとは限りません。`password`の場合は認証コードがあります"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",
@@ -824,8 +824,8 @@
           "message": "AES-256暗号化キー (32バイト)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "暗号化用のパスワード文字列。キーはランダムソルトを使用したHMAC-SHA256で派生されます。`key`または`password`のいずれか一方のみを指定してください"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "暗号化用のパスワード文字列。キーはランダムソルトを使用したPBKDF2-HMAC-SHA256で派生されます。`key`または`password`のいずれか一方のみを指定してください"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

@@ -3,8 +3,8 @@ cmake_minimum_required(VERSION 3.5.0)
 project(qore-tar-module)
 
 set(VERSION_MAJOR 1)
-set(VERSION_MINOR 4)
-set(VERSION_PATCH 2)
+set(VERSION_MINOR 5)
+set(VERSION_PATCH 0)
 
 set(PROJECT_VERSION "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}")
 
@@ -49,7 +49,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(QPP_SRC
     src/QC_TarLimits.qpp
     src/QC_TarFile.qpp
-    src/QC_TarEntry.qpp
     src/QC_TarInputStream.qpp
     src/QC_TarOutputStream.qpp
 )

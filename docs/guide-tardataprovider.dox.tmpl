@@ -92,6 +92,12 @@ hash<auto> enc_result = encryptProvider.doRequest({
 });
 # enc_result.encrypted_data contains [IV + ciphertext]
 
+# Encrypt an archive with a password; "qtar decrypt -p" and the "decrypt" provider read it
+enc_result = encryptProvider.doRequest({
+    "archive_path": "/tmp/backup.tar.gz",
+    "password": password,
+});
+
 # Split into 1MB chunks
 auto splitProvider = provider.getChildProvider("archive").getChildProvider("split");
 hash<auto> split_result = splitProvider.doRequest({

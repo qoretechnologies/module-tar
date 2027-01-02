@@ -768,8 +768,8 @@
           "message": "從歸檔中刪除項目"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "使用 AES-256-CBC 加密 tar 歸檔。輸出格式為 `16` 位元組的隨機 IV，後接密文"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "使用 AES-256-CBC 加密 tar 歸檔。輸出格式為 `16` 位元組的隨機 IV，後接密文。使用 `key` 時沒有驗證碼，因此不一定能發現歸檔已被變更；使用 `password` 時則有驗證碼"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",
@@ -824,8 +824,8 @@
           "message": "AES-256 加密金鑰 (32 位元組)"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.desc": {
-          "source": "A password string for encryption. The key is derived using HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
-          "message": "用於加密的密碼字串。金鑰會使用帶有隨機 Salt 的 HMAC-SHA256 衍生而成。請提供 `key` 或 `password` 其中之一，切勿同時提供兩者"
+          "source": "A password string for encryption. The key is derived using PBKDF2-HMAC-SHA256 with a random salt. Provide either `key` or `password`, not both",
+          "message": "用於加密的密碼字串。金鑰會使用帶有隨機 Salt 的 PBKDF2-HMAC-SHA256 衍生而成。請提供 `key` 或 `password` 其中之一，切勿同時提供兩者"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.option.cGFzc3dvcmQ.display_name": {
           "source": "Password",

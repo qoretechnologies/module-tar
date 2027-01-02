@@ -27,7 +27,6 @@
 #include "tar-module.h"
 #include "QC_TarLimits.h"
 #include "QC_TarFile.h"
-#include "QC_TarEntry.h"
 #include "QC_TarInputStream.h"
 #include "QC_TarOutputStream.h"
 
@@ -168,7 +167,6 @@ static void tar_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     TarNS.addSystemClass(initTarInputStreamClass(TarNS));
     TarNS.addSystemClass(initTarOutputStreamClass(TarNS));
     TarNS.addSystemClass(initTarFileClass(TarNS));
-    TarNS.addSystemClass(initTarEntryClass(TarNS));
 
     // Initialize namespace-level functions
     init_TarFile_functions(TarNS);

@@ -126,9 +126,11 @@ class QTarApp {
 
         const KeySize = 32;
         const IVSize = 16;
-        const SaltSize = 16;
         const Cipher = "aes-256-cbc";
-        const PasswordMagic = <54454E43>;  # "TENC"
+        #! The class that encrypts and decrypts with a password; loaded only then (see callPasswordEncryption())
+        const PasswordEncryption = "TarDataProvider::TarPasswordEncryption";
+        #! The first bytes of an archive that is encrypted with a password, now and in development versions
+        const PasswordMagics = (<54454e50>, <54454e43>);
     }
 
     private {
@@ -459,16 +461,15 @@ class QTarApp {
         binary archive_data = ReadOnlyFile::readBinaryFile(input_path);
 
         binary encrypted;
-        if (opts.password) {
-            # Password mode with PBKDF2
-            binary salt = get_random_bytes(SaltSize);
-            binary key = hmac("sha256", salt, opts.password);
-            binary iv = get_random_bytes(IVSize);
-            binary ciphertext = encrypt(Cipher, archive_data, key, iv);
-            encrypted = PasswordMagic + salt + iv + ciphertext;
+        if (exists opts.password) {
+            encrypted = callPasswordEncryption("encryptArchive", archive_data, opts.password);
         } else {
             binary key = getKey(opts);
-            binary iv = get_random_bytes(IVSize);
+            # the IV comes first and must not look like an archive that is encrypted with a password
+            binary iv;
+            do {
+                iv = get_random_bytes(IVSize);
+            } while (inlist(iv.substr(0, 4), PasswordMagics));
             binary ciphertext = encrypt(Cipher, archive_data, key, iv);
             encrypted = iv + ciphertext;
         }
@@ -484,6 +485,14 @@ class QTarApp {
             tc.dim(formatSize(archive_data.size())),
             tc.dim(formatSize(encrypted.size())),
         );
+    }
+
+    #! Calls a method of the class in TarDataProvider that encrypts and decrypts with a password
+    /** The module is loaded here, as the other commands do not need it, and it takes longer to load than they run
+    */
+    private binary callPasswordEncryption(string method, binary data, string password) {
+        load_module("TarDataProvider");
+        return call_static_method(PasswordEncryption, method, data, password);
     }
 
     # --- Decrypt command ---
@@ -505,21 +514,12 @@ class QTarApp {
         binary encrypted = ReadOnlyFile::readBinaryFile(input_path);
 
         binary archive_data;
-        if (opts.password || (encrypted.size() >= 4 && encrypted.substr(0, 4) == PasswordMagic)) {
+        if (exists opts.password || inlist(encrypted.substr(0, 4), PasswordMagics)) {
             # Password mode (auto-detected or explicit)
-            if (!opts.password) {
+            if (!exists opts.password) {
                 throw "TAR-ERROR", "encrypted file uses password-based encryption; use -p <password>";
             }
-            int min_pw_size = 4 + SaltSize + IVSize + 16;
-            if (encrypted.size() < min_pw_size) {
-                throw "TAR-ERROR", sprintf("encrypted file too small for password mode (%d bytes)",
-                    encrypted.size());
-            }
-            binary salt = encrypted.substr(4, SaltSize);
-            binary iv = encrypted.substr(4 + SaltSize, IVSize);
-            binary ciphertext = encrypted.substr(4 + SaltSize + IVSize);
-            binary key = hmac("sha256", salt, opts.password);
-            archive_data = decrypt_to_binary(Cipher, ciphertext, key, iv);
+            archive_data = callPasswordEncryption("decryptArchive", encrypted, opts.password);
         } else {
             binary key = getKey(opts);
             int min_size = IVSize + 16;

@@ -31,6 +31,8 @@
 %requires QUnit
 %requires Util
 %requires tar
+%requires DataProvider
+%requires TarDataProvider
 
 %exec-class QtarCliTest
 
@@ -64,6 +66,7 @@ public class QtarCliTest inherits QUnit::Test {
         addTestCase("Info tests", \infoTest());
         addTestCase("Cat tests", \catTest());
         addTestCase("Encrypt/decrypt tests", \encryptDecryptTest());
+        addTestCase("Password tests", \passwordTest());
         addTestCase("Verify tests", \verifyTest());
         addTestCase("Diff tests", \diffTest());
         addTestCase("Error handling tests", \cliErrorTest());
@@ -303,6 +306,75 @@ public class QtarCliTest inherits QUnit::Test {
         hash<auto> r = run(sprintf("cat %s src/main.txt", archive));
         assertEq(0, r.rc, "cat exits 0");
         assertEq("main content", r.output, "cat: content matches");
+    }
+
+    #! encryption with a password, in both directions between qtar and the data provider
+    passwordTest() {
+        string archive = testDir + "/pw.tar";
+        run(sprintf("create %s -C %s readme.md", archive, testDir));
+        binary content = ReadOnlyFile::readBinaryFile(archive);
+        string encrypted = testDir + "/pw.tar.enc";
+        string decrypted = testDir + "/pw.out.tar";
+        AbstractDataProvider provider = DataProvider::getFactory("tar").create().getChildProviderEx("archive");
+
+        hash<auto> r = run(sprintf("encrypt %s %s -p invented", archive, encrypted));
+        assertEq(0, r.rc, "encrypt: " + r.output);
+        assertEq(content, provider.getChildProviderEx("decrypt").doRequest({
+            "encrypted_path": encrypted,
+            "password": "invented",
+        }).archive_data, "qtar to provider");
+        r = run(sprintf("decrypt %s %s -p invented", encrypted, decrypted));
+        assertEq(0, r.rc, "decrypt: " + r.output);
+        assertEq(content, ReadOnlyFile::readBinaryFile(decrypted), "qtar to qtar");
+
+        binary data = provider.getChildProviderEx("encrypt").doRequest({
+            "archive_path": archive,
+            "password": "invented",
+        }).encrypted_data;
+        write(encrypted, data);
+        unlink(decrypted);
+        r = run(sprintf("decrypt %s %s -p invented", encrypted, decrypted));
+        assertEq(0, r.rc, "decrypt: " + r.output);
+        assertEq(content, ReadOnlyFile::readBinaryFile(decrypted), "provider to qtar");
+
+        # the string "0" is a password, and an empty one is refused
+        r = run(sprintf("encrypt %s %s -p 0", archive, encrypted));
+        assertEq(0, r.rc, "encrypt with 0: " + r.output);
+        r = run(sprintf("decrypt %s %s -p 0", encrypted, decrypted));
+        assertEq(0, r.rc, "decrypt with 0: " + r.output);
+        assertEq(content, ReadOnlyFile::readBinaryFile(decrypted), "the password 0");
+        unlink(encrypted);
+        r = run(sprintf("encrypt %s %s -p ''", archive, encrypted));
+        assertEq(1, r.rc, "encrypt, empty password");
+        assertTrue(r.output.find("the password is empty") >= 0, r.output);
+        assertFalse(is_file(encrypted), "no file");
+
+        # what cannot be decrypted writes no file, and leaves one that is there as it is
+        foreach hash<auto> i in ((
+            {"data": data, "args": "-p wrong", "error": "password is wrong"},
+            {"data": data.substr(0, data.size() - 1) + <00> + <00>, "args": "-p invented",
+                "error": "password is wrong"},
+            {"data": data, "args": "", "error": "password-based encryption"},
+            {"data": <54454e43> + data.substr(4), "args": "-p invented", "error": "development version"},
+            {"data": content, "args": "-p invented", "error": "not an archive that was encrypted"},
+        )) {
+            write(encrypted, i.data);
+            string label = i.error + " " + i.args;
+            unlink(decrypted);
+            r = run(sprintf("decrypt %s %s %s", encrypted, decrypted, i.args));
+            assertEq(1, r.rc, label + ": exit code");
+            assertTrue(r.output.find(i.error) >= 0, label + ": " + r.output);
+            assertFalse(is_file(decrypted), label + ": no file");
+            write(decrypted, binary("before"));
+            run(sprintf("decrypt %s %s %s", encrypted, decrypted, i.args));
+            assertEq(binary("before"), ReadOnlyFile::readBinaryFile(decrypted), label + ": the file is as it was");
+        }
+    }
+
+    private write(string path, binary data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
     }
 
     encryptDecryptTest() {
