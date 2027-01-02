@@ -432,7 +432,7 @@ string sub lent_request(AbstractDataProvider dp, hash<auto> req) {
             "TarFile::extractTo, 2": ("a", none),
         };
         hash<string, bool> found;
-        foreach string cls in (("TarFile", "TarLimits", "TarInputStream", "TarOutputStream", "TarEntry")) {
+        foreach string cls in (("TarFile", "TarLimits", "TarInputStream", "TarOutputStream")) {
             foreach AbstractMethod m in (Class::forName("Qore::Tar::" + cls).getMethods()) {
                 foreach AbstractMethodVariant v in (m.getVariants()) {
                     if (v.getDomain() & DOM_FILESYSTEM) {

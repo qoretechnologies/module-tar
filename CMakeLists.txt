@@ -49,7 +49,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(QPP_SRC
     src/QC_TarLimits.qpp
     src/QC_TarFile.qpp
-    src/QC_TarEntry.qpp
     src/QC_TarInputStream.qpp
     src/QC_TarOutputStream.qpp
 )

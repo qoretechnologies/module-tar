@@ -401,49 +401,4 @@ private:
     static int stream_close_callback(struct archive*, void* client_data);
 };
 
-//! QoreTarEntry - private data class for TarEntry Qore class
-class QoreTarEntry : public AbstractPrivateData {
-public:
-    DLLLOCAL QoreTarEntry(const std::string& name, int64 size, int64 modified, int64 accessed,
-                          int64 created, int mode, int uid, int gid, const std::string& uname,
-                          const std::string& gname, const std::string& type, const std::string& link_target,
-                          int devmajor, int devminor);
-
-    DLLLOCAL virtual ~QoreTarEntry();
-
-    DLLLOCAL QoreStringNode* getName() const;
-    DLLLOCAL int64 getSize() const { return size; }
-    DLLLOCAL DateTimeNode* getModified() const;
-    DLLLOCAL DateTimeNode* getAccessed() const;
-    DLLLOCAL DateTimeNode* getCreated() const;
-    DLLLOCAL int getMode() const { return mode; }
-    DLLLOCAL int getUid() const { return uid; }
-    DLLLOCAL int getGid() const { return gid; }
-    DLLLOCAL QoreStringNode* getUname() const;
-    DLLLOCAL QoreStringNode* getGname() const;
-    DLLLOCAL QoreStringNode* getType() const;
-    DLLLOCAL QoreStringNode* getLinkTarget() const;
-    DLLLOCAL bool isDirectory() const { return type == "directory"; }
-    DLLLOCAL bool isSymlink() const { return type == "symlink"; }
-    DLLLOCAL bool isHardlink() const { return type == "hardlink"; }
-    DLLLOCAL int getDevmajor() const { return devmajor; }
-    DLLLOCAL int getDevminor() const { return devminor; }
-
-private:
-    std::string name;
-    int64 size;
-    int64 modified;
-    int64 accessed;
-    int64 created;
-    int mode;
-    int uid;
-    int gid;
-    std::string uname;
-    std::string gname;
-    std::string type;
-    std::string link_target;
-    int devmajor;
-    int devminor;
-};
-
 #endif // _QORE_TAR_QORETARFILE_H
