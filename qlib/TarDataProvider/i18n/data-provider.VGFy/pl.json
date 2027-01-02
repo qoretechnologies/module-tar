@@ -768,8 +768,8 @@
           "message": "Usuń wpis z archiwum"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "Zaszyfruj archiwum tar za pomocą AES-256-CBC. Formatem wyjściowym jest losowy IV o długości `16` bajtów, po którym następuje szyfrogram"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "Zaszyfruj archiwum tar za pomocą AES-256-CBC. Formatem wyjściowym jest losowy IV o długości `16` bajtów, po którym następuje szyfrogram. Z `key` nie ma kodu uwierzytelniającego, więc zmienione archiwum nie zawsze zostanie wykryte; z `password` taki kod jest"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",

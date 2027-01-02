@@ -35,7 +35,8 @@ public class TarEncryptArchiveDataProvider inherits TarDataProviderBase {
                 "- **Password mode**: provide a `password` string; a key is derived using "
                 "PBKDF2-HMAC-SHA256\n\n"
                 "The output format depends on the mode:\n"
-                "- Key mode: `[16-byte IV] + [ciphertext]`\n"
+                "- Key mode: `[16-byte IV] + [ciphertext]`, with no authentication code, so a changed archive is not "
+                "always noticed\n"
                 "- Password mode: a header with the format version, the number of iterations, the salt and the IV, "
                 "then the ciphertext and an HMAC-SHA256 authentication code; `archive/decrypt` and `qtar decrypt` "
                 "read it",

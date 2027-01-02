@@ -768,8 +768,8 @@
           "message": "アーカイブからエントリを削除"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "AES-256-CBCでtarアーカイブを暗号化します。出力形式は`16`バイトのランダムIVとそれに続く暗号文です"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "AES-256-CBCでtarアーカイブを暗号化します。出力形式は`16`バイトのランダムIVとそれに続く暗号文です。`key`の場合は認証コードがないため、変更されたアーカイブが常に検出されるとは限りません。`password`の場合は認証コードがあります"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",

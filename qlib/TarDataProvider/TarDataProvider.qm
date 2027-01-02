@@ -321,7 +321,8 @@ module TarDataProvider {
             "display_name": "Encrypt archive",
             "short_desc": "Encrypt a tar archive with AES-256-CBC",
             "desc": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte "
-                "random IV followed by ciphertext",
+                "random IV followed by ciphertext. With `key`, there is no authentication code, so a changed "
+                "archive is not always noticed; with `password`, there is one",
             "action_code": DPAT_API,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TarEncryptArchiveRequestDataType::Fields, {

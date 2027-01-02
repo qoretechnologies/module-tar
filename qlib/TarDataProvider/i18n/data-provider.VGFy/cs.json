@@ -768,8 +768,8 @@
           "message": "Smazat položku z archivu"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "Zašifrovat archiv tar pomocí AES-256-CBC. Výstupní formát je `16`bajtový náhodný IV následovaný šifrovaným textem"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "Zašifrovat archiv tar pomocí AES-256-CBC. Výstupní formát je `16`bajtový náhodný IV následovaný šifrovaným textem. S `key` není připojen autentizační kód, takže změněný archiv není vždy rozpoznán; s `password` je připojen"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",

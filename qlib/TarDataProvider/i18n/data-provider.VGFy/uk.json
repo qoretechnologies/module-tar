@@ -768,8 +768,8 @@
           "message": "Видалити елемент з архіву"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.desc": {
-          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext",
-          "message": "Зашифрувати архів tar за допомогою AES-256-CBC. Вихідний формат — `16`-байтний випадковий IV, за яким слідує шифротекст"
+          "source": "Encrypt a tar archive with AES-256-CBC. Output format is a `16`-byte random IV followed by ciphertext. With `key`, there is no authentication code, so a changed archive is not always noticed; with `password`, there is one",
+          "message": "Зашифрувати архів tar за допомогою AES-256-CBC. Вихідний формат — `16`-байтний випадковий IV, за яким слідує шифротекст. З `key` немає коду автентифікації, тому змінений архів не завжди буде виявлено; з `password` такий код є"
         },
         "app.VGFy.action.ZW5jcnlwdC1hcmNoaXZl.display_name": {
           "source": "Encrypt archive",
