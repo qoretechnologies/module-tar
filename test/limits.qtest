@@ -1773,10 +1773,11 @@ public class TarLimitsTest inherits QUnit::Test {
         TarFile tar(path, "r");
         TarFile streamed(path, "r");
         *TarInputStream stream;
-        binary long_header = header("L", 10000000, "L") + zeros(10000000);
+        # compressed here, as gzip() itself stops in a cancelled thread
+        binary long_header = gzip(header("L", 10000000, "L") + zeros(10000000));
         bool large_refused;
         try {
-            (new TarFile(gzip(long_header))).entries();
+            (new TarFile(long_header)).entries();
         } catch (hash<ExceptionInfo> ex) {
             large_refused = ex.desc =~ /pecial header too large/;
         }
@@ -1802,7 +1803,7 @@ public class TarLimitsTest inherits QUnit::Test {
             "append": sub () { new TarFile(path, "a"); },
             "input": sub () { (new TarFile(new BinaryInputStream(data))).entryCount(); },
             # within a header, and in an archive without data
-            "header": sub () { (new TarFile(gzip(long_header))).entries(); },
+            "header": sub () { (new TarFile(long_header)).entries(); },
             "no data": sub () { (new TarFile(no_data)).entries(); },
         };
         foreach hash<auto> i in (calls.pairIterator()) {
