@@ -4,13 +4,18 @@
 
     @tableofcontents
 
+    @section tar_1_5_0 tar Module Version 1.5.0
+    - \c qtar \c encrypt and \c decrypt with a password use the format of the \c TarDataProvider module, which has an
+      authentication code: a wrong password and a changed archive are refused, and no file is written then. Archives
+      that development versions encrypted with a password are refused
+    - the files of a request are checked before an archive is written: an error leaves an existing archive as it is
+    - The class \c TarEntry is removed: no method returned an object of it, and it had no constructor.
+      @ref Qore::Tar::TarEntryInfo "TarEntryInfo" describes an entry.
+
     @section tar_1_4_2 tar Module Version 1.4.2
     - short strings are accepted in the list of entries that
       @ref Qore::Tar::TarFile::addEntries() "TarFile::addEntries()" leaves out, and as the error code of a source
       stream in @ref Qore::Tar::TarFile::verify() "TarFile::verify()"
-    - \c qtar \c encrypt and \c decrypt with a password use the format of the \c TarDataProvider module, which has an
-      authentication code: a wrong password and a changed archive are refused, and no file is written then. Archives
-      that development versions encrypted with a password are refused
 
     @section tar_1_4_1 tar Module Version 1.4.1
     - the module reports its version
